@@ -61,9 +61,15 @@ La tarea se ejecuta con la sesión de Windows del usuario y empieza al volver a 
 
 La versión actual solo registra ventas. **No genera facturas electrónicas ni transmite documentos a la DIAN**; esa función se añadirá cuando se solicite. El archivado guarda los datos de venta existentes y no reemplaza los XML, validaciones u otros documentos de una futura integración de facturación.
 
+## Buscar y administrar medicamentos
+
+El inventario agrupa cada medicamento una sola vez y presenta sus lotes debajo. El buscador encuentra coincidencias parciales por nombre y no distingue mayúsculas ni tildes. La edición cambia los datos generales del medicamento para todos sus lotes; no altera sus códigos de lote, fechas de vencimiento ni existencias.
+
+La acción de inactivar conserva el medicamento, sus lotes y el stock, pero impide venderlo. Los registros inactivos siguen visibles y pueden activarse de nuevo desde el inventario. Después de incorporar este cambio, ejecuta `python init_db.py` para agregar el indicador de estado a la base de datos existente.
+
 ## Módulos
 
-- **Inventario:** registro y consulta de medicamentos, varios lotes por código de barras, componentes activos, vencimientos, existencias, precios y datos del proveedor.
+- **Inventario:** registro, búsqueda parcial por nombre sin distinguir mayúsculas ni tildes, edición de datos generales, inactivación/reactivación y consulta agrupada de medicamentos y sus lotes, con componentes activos, vencimientos, existencias, precios y proveedor.
 - **Ventas:** búsqueda por código de barras (incluye lectores que escriben el código y envían Enter), carrito con cantidad editable, cálculo de subtotal y total, confirmación transaccional, descuento de existencias, historial con filtros por fecha, consulta/restauración de ventas archivadas y registro de devoluciones parciales o completas. Una devolución conserva la venta, registra el movimiento y reintegra las unidades al lote vendido. La dispensación usa primero el lote válido que vence antes. Los productos vencidos y las cantidades mayores al stock disponible se rechazan.
 - **Temperatura y humedad:** pantalla independiente con el marcador “En desarrollo”. No realiza lectura de sensores.
 

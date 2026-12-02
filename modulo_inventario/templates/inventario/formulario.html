@@ -1,18 +1,23 @@
 {% extends "base.html" %}
 
-{% block title %}Registrar medicamento | Droguería{% endblock %}
+{% block title %}{% if editando|default(false) %}Editar medicamento{% else %}Registrar medicamento{% endif %} | Droguería{% endblock %}
 
 {% block content %}
 <section class="page-heading">
   <div>
     <p class="eyebrow">Módulo 1 · Inventario</p>
-    <h1>Registrar medicamento</h1>
+    <h1>{% if editando|default(false) %}Editar medicamento{% else %}Registrar medicamento{% endif %}</h1>
+    {% if editando|default(false) %}
+    <p class="muted">Los cambios se aplicarán a los datos generales del medicamento y se reflejarán en todos sus lotes.</p>
+    {% else %}
     <p class="muted">Los campos marcados con * son obligatorios. Si el código ya existe con los mismos datos, se agregará el lote nuevo.</p>
+    {% endif %}
   </div>
   <a class="button button-secondary" href="{{ url_for('inventario.lista') }}">Volver al inventario</a>
 </section>
 
-<form class="panel form-panel" method="post" action="{{ url_for('inventario.nuevo') }}">
+<form class="panel form-panel" method="post" action="{% if editando|default(false) %}{{ url_for('inventario.editar', medicamento_id=medicamento_id) }}{% else %}{{ url_for('inventario.nuevo') }}{% endif %}">
+  {% if editando|default(false) %}<input type="hidden" name="q" value="{{ busqueda }}">{% endif %}
   <div class="form-grid">
     <label>Código de barras *
       <input name="codigo_barras" value="{{ form.get('codigo_barras', '') }}" maxlength="64" required autocomplete="off">
@@ -23,12 +28,14 @@
     <label>Registro sanitario INVIMA *
       <input name="registro_invima" value="{{ form.get('registro_invima', '') }}" maxlength="120" required>
     </label>
+    {% if not editando|default(false) %}
     <label>Lote *
       <input name="lote" value="{{ form.get('lote', '') }}" maxlength="80" required>
     </label>
     <label>Fecha de vencimiento *
       <input type="date" name="fecha_vencimiento" value="{{ form.get('fecha_vencimiento', '') }}" required>
     </label>
+    {% endif %}
     <label>Presentación *
       <input name="presentacion" placeholder="Ej. tabletas 500 mg" value="{{ form.get('presentacion', '') }}" maxlength="180" required>
     </label>
@@ -43,9 +50,11 @@
     <label id="mililitros-grupo" {% if form.get('unidad_empaque') != 'jarabe' %}hidden{% endif %}>Mililitros *
       <input type="number" min="0.01" step="0.01" name="mililitros" value="{{ form.get('mililitros', '') }}">
     </label>
+    {% if not editando|default(false) %}
     <label>Stock total por unidad *
       <input type="number" name="stock" min="0" step="1" value="{{ form.get('stock', '') }}" required>
     </label>
+    {% endif %}
     <label>Precio por unidad (COP) *
       <input type="number" name="precio_unitario" min="0" step="0.01" value="{{ form.get('precio_unitario', '') }}" required>
     </label>
@@ -82,7 +91,7 @@
   </fieldset>
 
   <div class="form-actions">
-    <button class="button button-primary" type="submit">Guardar medicamento</button>
+    <button class="button button-primary" type="submit">{% if editando|default(false) %}Guardar cambios{% else %}Guardar medicamento{% endif %}</button>
   </div>
 </form>
 {% endblock %}

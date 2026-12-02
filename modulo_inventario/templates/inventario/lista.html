@@ -7,30 +7,41 @@
   <div>
     <p class="eyebrow">Módulo 1</p>
     <h1>Inventario</h1>
-    <p class="muted">Consulta los medicamentos y sus existencias por unidad.</p>
+    <p class="muted">Cada medicamento aparece una vez; sus lotes se muestran debajo.</p>
   </div>
   <a class="button button-primary" href="{{ url_for('inventario.nuevo') }}">Registrar medicamento</a>
 </section>
 
+<form class="panel inventory-search" method="get" action="{{ url_for('inventario.lista') }}">
+  <label for="busqueda-nombre">Buscar medicamento por nombre</label>
+  <div class="inventory-search-row">
+    <input id="busqueda-nombre" name="q" value="{{ busqueda }}" placeholder="Escribe parte del nombre" autocomplete="off">
+    <button class="button button-primary" type="submit">Buscar</button>
+    {% if busqueda %}
+    <a class="button button-secondary" href="{{ url_for('inventario.lista') }}">Limpiar</a>
+    {% endif %}
+  </div>
+  <p class="form-hint">La búsqueda no distingue mayúsculas ni tildes.</p>
+</form>
+
 <section class="panel table-panel">
   {% if medicamentos %}
   <div class="table-scroll">
-    <table>
+    <table class="inventory-table">
       <thead>
         <tr>
           <th>Medicamento</th>
           <th>Código de barras</th>
           <th>INVIMA</th>
-          <th>Lote</th>
-          <th>Vencimiento</th>
           <th>Presentación</th>
-          <th>Stock del lote</th>
+          <th>Stock total</th>
           <th>Precio / unidad</th>
+          <th>Estado y acciones</th>
         </tr>
       </thead>
       <tbody>
         {% for medicamento in medicamentos %}
-        <tr>
+        <tr class="inventory-product-row">
           <td>
             <strong>{{ medicamento.nombre }}</strong>
             {% if medicamento.componentes %}
@@ -39,11 +50,48 @@
           </td>
           <td>{{ medicamento.codigo_barras }}</td>
           <td>{{ medicamento.registro_invima }}</td>
-          <td>{{ medicamento.codigo_lote }}</td>
-          <td>{{ medicamento.fecha_vencimiento.strftime('%Y-%m-%d') }}</td>
           <td>{{ medicamento.presentacion }} · {{ medicamento.unidad_empaque }}{% if medicamento.mililitros %} ({{ medicamento.mililitros }} ml){% endif %}</td>
-          <td>{{ medicamento.stock_lote }} <span class="table-subtext">Total del medicamento: {{ medicamento.stock_total }}</span></td>
+          <td>{{ medicamento.stock_total }}</td>
           <td>{{ '$ {:,.2f}'.format(medicamento.precio_unitario).replace(',', 'X').replace('.', ',').replace('X', '.') }}</td>
+          <td>
+            {% if medicamento.activo %}
+            <span class="status-badge status-active">Activo</span>
+            {% else %}
+            <span class="status-badge status-inactive">Inactivo</span>
+            {% endif %}
+            <div class="inventory-actions">
+              <a class="button button-secondary button-small" href="{{ url_for('inventario.editar', medicamento_id=medicamento.id, q=busqueda or None) }}">Editar</a>
+              {% if medicamento.activo %}
+              <form method="post" action="{{ url_for('inventario.inactivar', medicamento_id=medicamento.id) }}" onsubmit="return confirm('¿Inactivar este medicamento? Sus lotes y existencias se conservarán, pero no podrá venderse.');">
+                <input type="hidden" name="q" value="{{ busqueda }}">
+                <button class="button button-danger button-small" type="submit">Inactivar</button>
+              </form>
+              {% else %}
+              <form method="post" action="{{ url_for('inventario.activar', medicamento_id=medicamento.id) }}">
+                <input type="hidden" name="q" value="{{ busqueda }}">
+                <button class="button button-secondary button-small" type="submit">Activar</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        <tr class="inventory-lots-row">
+          <td colspan="7">
+            <strong class="inventory-lots-title">Lotes</strong>
+            {% if medicamento.lotes %}
+            <ul class="inventory-lot-list">
+              {% for lote in medicamento.lotes %}
+              <li>
+                <span><strong>{{ lote.codigo_lote }}</strong></span>
+                <span>Vence: {{ lote.fecha_vencimiento.strftime('%Y-%m-%d') }}</span>
+                <span>Stock: {{ lote.stock }}</span>
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <span class="table-subtext">Sin lotes registrados</span>
+            {% endif %}
+          </td>
         </tr>
         {% endfor %}
       </tbody>
@@ -51,11 +99,15 @@
   </div>
   {% else %}
   <div class="empty-state">
+    {% if busqueda %}
+    <h2>No se encontraron medicamentos</h2>
+    <p>Prueba con otra parte del nombre o limpia la búsqueda.</p>
+    {% else %}
     <h2>El inventario está vacío</h2>
     <p>Registra el primer medicamento para comenzar.</p>
+    {% endif %}
     <a class="button button-primary" href="{{ url_for('inventario.nuevo') }}">Registrar medicamento</a>
   </div>
   {% endif %}
 </section>
 {% endblock %}
-

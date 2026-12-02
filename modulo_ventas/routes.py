@@ -40,6 +40,7 @@ def buscar_producto(codigo_barras):
                 cursor.execute(
                     """
                     SELECT m.id, m.codigo_barras, m.nombre, m.precio_unitario,
+                           m.activo,
                            l.codigo_lote, l.fecha_vencimiento, l.stock
                     FROM medicamentos AS m
                     LEFT JOIN lotes_medicamento AS l ON l.medicamento_id = m.id
@@ -52,6 +53,8 @@ def buscar_producto(codigo_barras):
 
     if not lotes:
         return jsonify(error="No se encontró un medicamento con ese código de barras."), 404
+    if not lotes[0]["activo"]:
+        return jsonify(error="El medicamento está inactivo y no se puede vender."), 409
 
     hoy = datetime.now(COLOMBIA_TZ).date()
     existencias = [lote for lote in lotes if lote["stock"] and lote["stock"] > 0]
@@ -117,7 +120,7 @@ def confirmar_venta():
                         cantidad = items[codigo_barras]
                         cursor.execute(
                             """
-                            SELECT id, codigo_barras, nombre, precio_unitario
+                            SELECT id, codigo_barras, nombre, precio_unitario, activo
                             FROM medicamentos
                             WHERE codigo_barras = %s
                             FOR UPDATE
@@ -128,6 +131,10 @@ def confirmar_venta():
                         if not producto:
                             raise SaleError(
                                 f"No se encontró el producto con código {codigo_barras}."
+                            )
+                        if not producto["activo"]:
+                            raise SaleError(
+                                f"{producto['nombre']} está inactivo y no se puede vender."
                             )
 
                         cursor.execute(

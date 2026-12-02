@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS medicamentos (
     precio_unitario NUMERIC(14, 2) NOT NULL CHECK (precio_unitario >= 0),
     laboratorio VARCHAR(180) NOT NULL CHECK (BTRIM(laboratorio) <> ''),
     empresa_proveedora VARCHAR(180) NOT NULL CHECK (BTRIM(empresa_proveedora) <> ''),
+    activo BOOLEAN NOT NULL DEFAULT TRUE,
     creado_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CHECK (mililitros IS NULL OR mililitros > 0),
     CHECK (
@@ -16,6 +17,9 @@ CREATE TABLE IF NOT EXISTS medicamentos (
         OR (unidad_empaque <> 'jarabe' AND mililitros IS NULL)
     )
 );
+
+ALTER TABLE medicamentos
+    ADD COLUMN IF NOT EXISTS activo BOOLEAN NOT NULL DEFAULT TRUE;
 
 CREATE TABLE IF NOT EXISTS lotes_medicamento (
     id BIGSERIAL PRIMARY KEY,
