@@ -7,10 +7,34 @@
   <div>
     <p class="eyebrow">Módulo 2 · Ventas</p>
     <h1>Historial de ventas</h1>
-    <p class="muted">Consulta las ventas y registra devoluciones parciales o completas.</p>
+    <p class="muted">Filtra ventas por fecha, consulta archivos y restaura una venta cuando lo necesites.</p>
   </div>
   <a class="button button-primary" href="{{ url_for('ventas.punto_de_venta') }}">Nueva venta</a>
 </section>
+
+<form class="panel history-filters" method="get" action="{{ url_for('ventas.historial') }}">
+  <label for="desde">Desde
+    <input id="desde" name="desde" type="date" value="{{ desde }}">
+  </label>
+  <label for="hasta">Hasta
+    <input id="hasta" name="hasta" type="date" value="{{ hasta }}">
+  </label>
+  <div class="filter-actions">
+    <button class="button button-primary" type="submit">Filtrar</button>
+    <a class="button button-secondary" href="{{ url_for('ventas.historial') }}">Limpiar</a>
+  </div>
+</form>
+
+{% if error_filtro %}
+<p class="inline-message error" role="alert">{{ error_filtro }}</p>
+{% endif %}
+{% if error_archivo %}
+<section class="panel archive-warning" role="alert">
+  <strong>No se pudieron leer todos los archivos de ventas.</strong>
+  <p>{{ error_archivo }}</p>
+  <p>Las ventas que siguen en PostgreSQL se muestran abajo; los archivos no se modificaron.</p>
+</section>
+{% endif %}
 
 {% if ventas %}
 <section class="history-list">
@@ -21,9 +45,16 @@
         <p class="eyebrow">Venta #{{ venta.id }}</p>
         <h2>{{ venta.fecha.strftime('%Y-%m-%d %H:%M') }}</h2>
       </div>
-      <span class="status-badge {% if venta.estado_devolucion == 'Devuelta totalmente' %}status-returned{% elif venta.estado_devolucion == 'Devolución parcial' %}status-partial{% endif %}">
-        {{ venta.estado_devolucion }}
-      </span>
+      <div class="history-badges">
+        {% if venta.es_archivada %}
+        <span class="status-badge status-archived">Archivada</span>
+        {% elif venta.es_restaurada %}
+        <span class="status-badge status-restored">Restaurada del archivo</span>
+        {% endif %}
+        <span class="status-badge {% if venta.estado_devolucion == 'Devuelta totalmente' %}status-returned{% elif venta.estado_devolucion == 'Devolución parcial' %}status-partial{% endif %}">
+          {{ venta.estado_devolucion }}
+        </span>
+      </div>
     </div>
 
     <div class="table-scroll">
@@ -50,6 +81,7 @@
             <td>{{ item.cantidad_devuelta }}</td>
             <td>{{ item.cantidad_pendiente }}</td>
             <td>
+              {% if venta.puede_devolver and item.cantidad_pendiente > 0 %}
               <input
                 class="return-quantity"
                 type="number"
@@ -58,8 +90,12 @@
                 step="1"
                 value="0"
                 data-detalle-id="{{ item.id }}"
-                aria-label="Cantidad a devolver de {{ item.nombre_producto }}"
-                {% if item.cantidad_pendiente == 0 %}disabled{% endif %}>
+                aria-label="Cantidad a devolver de {{ item.nombre_producto }}">
+              {% elif item.cantidad_pendiente > 0 %}
+              <span class="table-subtext">Fuera del plazo</span>
+              {% else %}
+              <span class="table-subtext">—</span>
+              {% endif %}
             </td>
             <td>{{ '$ {:,.2f}'.format(item.total_linea).replace(',', 'X').replace('.', ',').replace('X', '.') }}</td>
           </tr>
@@ -93,19 +129,33 @@
     </div>
     {% endif %}
 
-    {% if venta.puede_devolver %}
+    {% if venta.es_archivada %}
+    <form class="restore-form" method="post" action="{{ url_for('ventas.restaurar_venta_archivada', venta_id=venta.id) }}">
+      <input type="hidden" name="desde" value="{{ desde }}">
+      <input type="hidden" name="hasta" value="{{ hasta }}">
+      <span>Restaurar no modifica las existencias del inventario.</span>
+      <button class="button button-secondary" type="submit">Restaurar venta</button>
+    </form>
+    {% elif venta.puede_devolver %}
     <form class="return-form" data-venta-id="{{ venta.id }}">
       <p class="inline-message" data-feedback role="status" aria-live="polite"></p>
       <button class="button button-secondary" type="submit">Registrar devolución seleccionada</button>
     </form>
+    {% elif venta.tiene_pendientes %}
+    <p class="return-deadline">El plazo de devolución de 7 días calendario terminó.</p>
     {% endif %}
   </article>
   {% endfor %}
 </section>
 {% else %}
 <section class="panel empty-state">
+  {% if desde or hasta %}
+  <h2>No se encontraron ventas para ese período</h2>
+  <p>Prueba con otras fechas o limpia el filtro para ver todo el historial.</p>
+  {% else %}
   <h2>Aún no hay ventas registradas</h2>
-  <p>Las ventas confirmadas aparecerán aquí.</p>
+  <p>Las ventas confirmadas aparecerán aquí. Al cumplir 30 días, se archivarán en ZIP y seguirán disponibles para consulta.</p>
+  {% endif %}
   <a class="button button-primary" href="{{ url_for('ventas.punto_de_venta') }}">Ir al punto de venta</a>
 </section>
 {% endif %}

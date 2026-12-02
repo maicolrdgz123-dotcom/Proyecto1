@@ -37,10 +37,34 @@ Abre [http://127.0.0.1:5000](http://127.0.0.1:5000). El primer acceso muestra el
 
 Cuando una actualización agregue tablas nuevas, vuelve a ejecutar `python init_db.py` antes de iniciar la aplicación. El esquema crea las tablas que falten y conserva los registros existentes.
 
+## Historial, archivado y devoluciones
+
+El historial de ventas permite filtrar desde/hasta y consulta tanto PostgreSQL como los ZIP de `archivos_ventas`. A partir de los 30 días desde la venta, sus datos y devoluciones asociadas se guardan en un ZIP comprimido antes de retirarse de las tablas de ventas. Los ZIP no se eliminan automáticamente. La restauración reinserta la venta con sus IDs originales y no modifica las existencias del inventario.
+
+Los ZIP permanecen en el equipo, comprimidos y sin cifrado. PostgreSQL podrá reutilizar espacio después de borrar filas, aunque el tamaño físico de sus archivos no necesariamente disminuirá por sí solo. El archivado no sustituye una copia de seguridad en otro disco.
+
+Las devoluciones se aceptan durante los primeros siete días calendario, contando el día de compra como el primer día. El servidor aplica esta regla aunque se intente enviar una devolución por fuera de la interfaz.
+
+La tarea programada requiere que exista la tabla de control `ventas_archivadas`. Después de actualizar el proyecto, ejecuta una vez:
+
+```powershell
+python init_db.py
+```
+
+Para registrar el archivado diario a las 3:00 a. m. en el Programador de tareas de Windows, ejecuta desde PowerShell dentro de la carpeta del proyecto:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\programar_archivado_diario.ps1
+```
+
+La tarea se ejecuta con la sesión de Windows del usuario y empieza al volver a estar disponible si se perdió el horario. También puedes iniciar el archivado manualmente con `archivar_ventas.bat`. El resultado se registra en `logs/archivado_ventas.log`. Para modificar o quitar la tarea, busca `Proyecto Padre - Archivado diario de ventas` en el Programador de tareas de Windows.
+
+La versión actual solo registra ventas. **No genera facturas electrónicas ni transmite documentos a la DIAN**; esa función se añadirá cuando se solicite. El archivado guarda los datos de venta existentes y no reemplaza los XML, validaciones u otros documentos de una futura integración de facturación.
+
 ## Módulos
 
 - **Inventario:** registro y consulta de medicamentos, varios lotes por código de barras, componentes activos, vencimientos, existencias, precios y datos del proveedor.
-- **Ventas:** búsqueda por código de barras (incluye lectores que escriben el código y envían Enter), carrito con cantidad editable, cálculo de subtotal y total, confirmación transaccional, descuento de existencias, historial de ventas y registro de devoluciones parciales o completas. Una devolución conserva la venta, registra el movimiento y reintegra las unidades al lote vendido. La dispensación usa primero el lote válido que vence antes. Los productos vencidos y las cantidades mayores al stock disponible se rechazan.
+- **Ventas:** búsqueda por código de barras (incluye lectores que escriben el código y envían Enter), carrito con cantidad editable, cálculo de subtotal y total, confirmación transaccional, descuento de existencias, historial con filtros por fecha, consulta/restauración de ventas archivadas y registro de devoluciones parciales o completas. Una devolución conserva la venta, registra el movimiento y reintegra las unidades al lote vendido. La dispensación usa primero el lote válido que vence antes. Los productos vencidos y las cantidades mayores al stock disponible se rechazan.
 - **Temperatura y humedad:** pantalla independiente con el marcador “En desarrollo”. No realiza lectura de sensores.
 
 La venta registra subtotal y total con el mismo valor; esta versión no calcula impuestos ni otros cargos. Cada código de barras identifica un medicamento, que puede tener varios lotes; las existencias del inventario se muestran por lote y como total del medicamento.

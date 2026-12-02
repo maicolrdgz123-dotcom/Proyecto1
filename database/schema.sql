@@ -40,6 +40,16 @@ CREATE TABLE IF NOT EXISTS ventas (
     total NUMERIC(14, 2) NOT NULL CHECK (total >= 0)
 );
 
+CREATE TABLE IF NOT EXISTS ventas_archivadas (
+    venta_id BIGINT PRIMARY KEY,
+    archivo VARCHAR(255) NOT NULL CHECK (BTRIM(archivo) <> ''),
+    fecha_venta TIMESTAMPTZ NOT NULL,
+    archivada_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    restaurada_en TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_ventas_archivadas_fecha
+    ON ventas_archivadas (fecha_venta);
+
 CREATE TABLE IF NOT EXISTS detalle_ventas (
     id BIGSERIAL PRIMARY KEY,
     venta_id BIGINT NOT NULL REFERENCES ventas(id) ON DELETE CASCADE,
@@ -73,6 +83,8 @@ CREATE TABLE IF NOT EXISTS detalle_devoluciones (
 
 CREATE INDEX IF NOT EXISTS idx_medicamentos_vencimiento
     ON lotes_medicamento (fecha_vencimiento);
+CREATE INDEX IF NOT EXISTS idx_ventas_fecha
+    ON ventas (fecha, id);
 CREATE INDEX IF NOT EXISTS idx_detalle_ventas_venta
     ON detalle_ventas (venta_id);
 CREATE INDEX IF NOT EXISTS idx_detalle_devoluciones_venta

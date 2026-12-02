@@ -1,14 +1,20 @@
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
-from flask import jsonify, render_template, request
+from flask import flash, jsonify, redirect, render_template, request, url_for
 from psycopg2.extras import RealDictCursor
 
 from db import get_connection
+from modulo_ventas.archive_service import (
+    ArchiveError,
+    COLOMBIA_TZ,
+    _fetch_sale_records,
+    history_sale,
+    load_archived_sales,
+    restore_archived_sale,
+)
 from modulo_ventas import ventas_bp
-
-COLOMBIA_TZ = timezone(timedelta(hours=-5))
 
 
 class SaleError(Exception):
@@ -207,93 +213,139 @@ def confirmar_venta():
 
 @ventas_bp.get("/historial")
 def historial():
+    desde = request.args.get("desde", "").strip()
+    hasta = request.args.get("hasta", "").strip()
+    try:
+        fecha_desde = date.fromisoformat(desde) if desde else None
+        fecha_hasta = date.fromisoformat(hasta) if hasta else None
+        if fecha_desde and fecha_hasta and fecha_desde > fecha_hasta:
+            raise ValueError("La fecha inicial no puede ser posterior a la fecha final.")
+    except ValueError as error:
+        return render_template(
+            "ventas/historial.html",
+            ventas=[],
+            desde=desde,
+            hasta=hasta,
+            error_filtro=str(error),
+        ), 400
+
+    conditions = []
+    parameters = []
+    if fecha_desde:
+        conditions.append("s.fecha >= %s")
+        parameters.append(datetime.combine(fecha_desde, time.min, COLOMBIA_TZ))
+    if fecha_hasta and fecha_hasta < date.max:
+        conditions.append("s.fecha < %s")
+        parameters.append(
+            datetime.combine(fecha_hasta + timedelta(days=1), time.min, COLOMBIA_TZ)
+        )
+    where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+
     with get_connection() as connection:
         with connection:
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(
-                    """
-                    SELECT id, fecha, subtotal, total
-                    FROM ventas
-                    ORDER BY fecha DESC, id DESC
-                    """
+                    f"""
+                    SELECT s.id, s.fecha, s.subtotal, s.total,
+                           (a.restaurada_en IS NOT NULL) AS restaurada
+                    FROM ventas AS s
+                    LEFT JOIN ventas_archivadas AS a ON a.venta_id = s.id
+                    {where_clause}
+                    ORDER BY s.fecha DESC, s.id DESC
+                    """,
+                    tuple(parameters),
                 )
-                ventas = [dict(row) for row in cursor.fetchall()]
-
-                ventas_por_id = {venta["id"]: venta for venta in ventas}
-                venta_ids = list(ventas_por_id)
-                for venta in ventas:
-                    venta["items"] = []
-                    venta["devoluciones"] = []
-                    venta["devuelto"] = Decimal("0.00")
-
-                if venta_ids:
-                    cursor.execute(
-                        """
-                        SELECT d.id, d.venta_id, d.nombre_producto, d.codigo_barras,
-                               d.lote, d.cantidad, d.precio_unitario, d.total_linea,
-                               COALESCE(SUM(dd.cantidad), 0)::INTEGER AS cantidad_devuelta,
-                               COALESCE(SUM(dd.total_linea), 0) AS total_devuelto
-                        FROM detalle_ventas AS d
-                        LEFT JOIN detalle_devoluciones AS dd
-                            ON dd.detalle_venta_id = d.id
-                        WHERE d.venta_id = ANY(%s)
-                        GROUP BY d.id
-                        ORDER BY d.venta_id, d.id
-                        """,
-                        (venta_ids,),
+                active_rows = [dict(row) for row in cursor.fetchall()]
+                sale_ids = [row["id"] for row in active_rows]
+                records_by_id = _fetch_sale_records(cursor, sale_ids)
+                archive_conditions = []
+                archive_parameters = []
+                if fecha_desde:
+                    archive_conditions.append("a.fecha_venta >= %s")
+                    archive_parameters.append(
+                        datetime.combine(fecha_desde, time.min, COLOMBIA_TZ)
                     )
-                    for row in cursor.fetchall():
-                        item = dict(row)
-                        item["cantidad_pendiente"] = (
-                            item["cantidad"] - item["cantidad_devuelta"]
+                if fecha_hasta and fecha_hasta < date.max:
+                    archive_conditions.append("a.fecha_venta < %s")
+                    archive_parameters.append(
+                        datetime.combine(
+                            fecha_hasta + timedelta(days=1), time.min, COLOMBIA_TZ
                         )
-                        venta = ventas_por_id[item["venta_id"]]
-                        venta["devuelto"] += item["total_devuelto"]
-                        venta["items"].append(item)
-
-                    cursor.execute(
-                        """
-                        SELECT r.id, r.venta_id, r.fecha, r.total,
-                               JSON_AGG(
-                                   JSON_BUILD_OBJECT(
-                                       'nombre', d.nombre_producto,
-                                       'lote', d.lote,
-                                       'cantidad', dd.cantidad,
-                                       'total_linea', dd.total_linea
-                                   ) ORDER BY dd.id
-                               ) AS items
-                        FROM devoluciones AS r
-                        JOIN detalle_devoluciones AS dd ON dd.devolucion_id = r.id
-                        JOIN detalle_ventas AS d ON d.id = dd.detalle_venta_id
-                        WHERE r.venta_id = ANY(%s)
-                        GROUP BY r.id
-                        ORDER BY r.fecha, r.id
-                        """,
-                        (venta_ids,),
                     )
-                    for row in cursor.fetchall():
-                        devolucion = dict(row)
-                        ventas_por_id[devolucion["venta_id"]]["devoluciones"].append(
-                            devolucion
-                        )
+                archive_where = (
+                    f"WHERE {' AND '.join(archive_conditions)}"
+                    if archive_conditions
+                    else ""
+                )
+                cursor.execute(
+                    f"""
+                    SELECT a.venta_id, a.archivo
+                    FROM ventas_archivadas AS a
+                    {archive_where}
+                    """,
+                    tuple(archive_parameters),
+                )
+                registered_archives = {
+                    row["venta_id"]: row["archivo"] for row in cursor.fetchall()
+                }
 
-    for venta in ventas:
-        unidades_vendidas = sum(item["cantidad"] for item in venta["items"])
-        unidades_devuelta = sum(
-            item["cantidad_devuelta"] for item in venta["items"]
+    ventas = [
+        history_sale(
+            records_by_id[row["id"]],
+            restored=row["restaurada"],
         )
-        if unidades_devuelta == 0:
-            venta["estado_devolucion"] = "Sin devoluciones"
-        elif unidades_devuelta == unidades_vendidas:
-            venta["estado_devolucion"] = "Devuelta totalmente"
-        else:
-            venta["estado_devolucion"] = "Devolución parcial"
-        venta["saldo"] = venta["total"] - venta["devuelto"]
-        venta["puede_devolver"] = any(
-            item["cantidad_pendiente"] > 0 for item in venta["items"]
-        )
+        for row in active_rows
+        if row["id"] in records_by_id
+    ]
+    active_ids = {sale["id"] for sale in ventas}
+    archive_error = None
+    try:
+        archived = load_archived_sales(set(registered_archives.values()))
+        missing_ids = sorted(set(registered_archives) - set(archived))
+        if missing_ids:
+            raise ArchiveError(
+                "No se encontraron ZIP para las ventas archivadas "
+                f"{', '.join(map(str, missing_ids[:10]))}.",
+                500,
+            )
+        for sale_id, entry in archived.items():
+            if sale_id in active_ids:
+                continue
+            venta = history_sale(entry["registro"], archived=True)
+            sale_day = venta["fecha"].astimezone(COLOMBIA_TZ).date()
+            if fecha_desde and sale_day < fecha_desde:
+                continue
+            if fecha_hasta and sale_day > fecha_hasta:
+                continue
+            venta["archivo"] = entry["archivo"]
+            ventas.append(venta)
+    except ArchiveError as error:
+        archive_error = str(error)
 
-    return render_template("ventas/historial.html", ventas=ventas)
+    ventas.sort(key=lambda sale: (sale["fecha"], sale["id"]), reverse=True)
+    return render_template(
+        "ventas/historial.html",
+        ventas=ventas,
+        desde=desde,
+        hasta=hasta,
+        error_archivo=archive_error,
+    ), (500 if archive_error else 200)
+
+
+@ventas_bp.post("/archivadas/<int:venta_id>/restaurar")
+def restaurar_venta_archivada(venta_id):
+    try:
+        restore_archived_sale(venta_id)
+        flash(
+            f"Venta #{venta_id} restaurada para consulta. El inventario no fue modificado.",
+            "success",
+        )
+    except ArchiveError as error:
+        flash(str(error), "error")
+
+    desde = request.form.get("desde", "").strip()
+    hasta = request.form.get("hasta", "").strip()
+    return redirect(url_for("ventas.historial", desde=desde or None, hasta=hasta or None))
 
 
 def _devolucion_solicitada(payload):
@@ -337,11 +389,24 @@ def registrar_devolucion():
             with connection:
                 with connection.cursor(cursor_factory=RealDictCursor) as cursor:
                     cursor.execute(
-                        "SELECT id FROM ventas WHERE id = %s FOR UPDATE",
+                        "SELECT id, fecha FROM ventas WHERE id = %s FOR UPDATE",
                         (venta_id,),
                     )
-                    if not cursor.fetchone():
+                    venta = cursor.fetchone()
+                    if not venta:
                         raise SaleError("No se encontró la venta indicada.", 404)
+
+                    fecha_venta = venta["fecha"]
+                    if fecha_venta.tzinfo is None:
+                        fecha_venta = fecha_venta.replace(tzinfo=timezone.utc)
+                    fecha_compra = fecha_venta.astimezone(COLOMBIA_TZ).date()
+                    hoy = datetime.now(COLOMBIA_TZ).date()
+                    if hoy > fecha_compra + timedelta(days=6):
+                        raise SaleError(
+                            "El plazo para devolver venció. Solo se aceptan devoluciones "
+                            "durante los primeros 7 días calendario desde la compra.",
+                            409,
+                        )
 
                     cursor.execute(
                         """
