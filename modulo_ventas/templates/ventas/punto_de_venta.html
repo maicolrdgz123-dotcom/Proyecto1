@@ -1,0 +1,236 @@
+{% extends "base.html" %}
+
+{% block title %}Ventas | Droguería{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">Módulo 2</p>
+    <h1>Punto de venta</h1>
+    <p class="muted">Escanea el código de barras o escríbelo y presiona Enter.</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('ventas.historial') }}">Historial de ventas</a>
+</section>
+
+<section class="sales-layout">
+  <div class="panel scan-panel">
+    <label for="codigo-barras">Código de barras</label>
+    <div class="scan-input-row">
+      <input id="codigo-barras" type="text" inputmode="numeric" autocomplete="off" autofocus placeholder="Esperando lectura del escáner">
+      <button id="buscar-producto" class="button button-primary" type="button">Agregar</button>
+    </div>
+    <p class="form-hint">El lector funciona como entrada de teclado. Al terminar la lectura, suele enviar Enter.</p>
+    <div id="mensaje-venta" class="inline-message" role="status" aria-live="polite"></div>
+  </div>
+
+  <div class="panel cart-panel">
+    <div class="panel-heading">
+      <div>
+        <p class="eyebrow">Venta actual</p>
+        <h2>Productos</h2>
+      </div>
+    </div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Producto</th>
+            <th>Precio / unidad</th>
+            <th>Cantidad</th>
+            <th>Total</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="carrito-items">
+          <tr><td colspan="5" class="empty-cell">Aún no hay productos en la venta.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cart-totals">
+      <div><span>Subtotal</span><strong id="subtotal-venta">$ 0</strong></div>
+      <div class="total-line"><span>Total</span><strong id="total-venta">$ 0</strong></div>
+      <button id="confirmar-venta" class="button button-primary button-wide" type="button" disabled>Confirmar venta</button>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const entrada = document.getElementById('codigo-barras');
+  const cuerpoCarrito = document.getElementById('carrito-items');
+  const mensaje = document.getElementById('mensaje-venta');
+  const carrito = new Map();
+  const moneda = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 2 });
+
+  function informar(texto, tipo = '') {
+    mensaje.textContent = texto;
+    mensaje.className = `inline-message ${tipo}`;
+  }
+
+  function renderizarCarrito() {
+    cuerpoCarrito.replaceChildren();
+    let subtotal = 0;
+
+    if (carrito.size === 0) {
+      const row = document.createElement('tr');
+      row.innerHTML = '<td colspan="5" class="empty-cell">Aún no hay productos en la venta.</td>';
+      cuerpoCarrito.appendChild(row);
+    }
+
+    for (const [codigo, item] of carrito) {
+      const totalLinea = Number(item.precio_unitario) * item.cantidad;
+      subtotal += totalLinea;
+      const row = document.createElement('tr');
+      const nameCell = document.createElement('td');
+      const name = document.createElement('strong');
+      name.textContent = item.nombre;
+      const subtext = document.createElement('span');
+      subtext.className = 'table-subtext';
+      subtext.textContent = `Primer lote a dispensar: ${item.lote} · ${codigo}`;
+      nameCell.append(name, subtext);
+
+      const priceCell = document.createElement('td');
+      priceCell.textContent = moneda.format(Number(item.precio_unitario));
+
+      const quantityCell = document.createElement('td');
+      const control = document.createElement('div');
+      control.className = 'quantity-control';
+      const decrease = document.createElement('button');
+      decrease.type = 'button';
+      decrease.dataset.action = 'restar';
+      decrease.dataset.codigo = codigo;
+      decrease.setAttribute('aria-label', 'Restar unidad');
+      decrease.disabled = item.cantidad <= 1;
+      decrease.textContent = '−';
+      const quantity = document.createElement('input');
+      quantity.type = 'number';
+      quantity.className = 'quantity-input';
+      quantity.min = '1';
+      quantity.max = String(item.stock);
+      quantity.step = '1';
+      quantity.inputMode = 'numeric';
+      quantity.value = String(item.cantidad);
+      quantity.dataset.action = 'cantidad';
+      quantity.dataset.codigo = codigo;
+      quantity.setAttribute('aria-label', `Cantidad de ${item.nombre}`);
+      const increase = document.createElement('button');
+      increase.type = 'button';
+      increase.dataset.action = 'sumar';
+      increase.dataset.codigo = codigo;
+      increase.setAttribute('aria-label', 'Sumar unidad');
+      increase.disabled = item.cantidad >= item.stock;
+      increase.textContent = '+';
+      control.append(decrease, quantity, increase);
+      quantityCell.appendChild(control);
+
+      const totalCell = document.createElement('td');
+      totalCell.textContent = moneda.format(totalLinea);
+      const removeCell = document.createElement('td');
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'text-button';
+      remove.dataset.action = 'quitar';
+      remove.dataset.codigo = codigo;
+      remove.textContent = 'Quitar';
+      removeCell.appendChild(remove);
+
+      row.append(nameCell, priceCell, quantityCell, totalCell, removeCell);
+      cuerpoCarrito.appendChild(row);
+    }
+
+    document.getElementById('subtotal-venta').textContent = moneda.format(subtotal);
+    document.getElementById('total-venta').textContent = moneda.format(subtotal);
+    document.getElementById('confirmar-venta').disabled = carrito.size === 0;
+  }
+
+  async function agregarProducto() {
+    const codigo = entrada.value.trim();
+    if (!codigo) return;
+    informar('Buscando producto…');
+    try {
+      const response = await fetch(`/ventas/api/productos/${encodeURIComponent(codigo)}`);
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'No fue posible buscar el producto.');
+      const actual = carrito.get(result.codigo_barras);
+      if (actual && actual.cantidad >= result.stock) {
+        throw new Error(`No hay más unidades disponibles. Stock: ${result.stock}.`);
+      }
+      carrito.set(result.codigo_barras, { ...result, cantidad: (actual?.cantidad || 0) + 1 });
+      renderizarCarrito();
+      informar(`${result.nombre} agregado a la venta.`, 'success');
+    } catch (error) {
+      informar(error.message, 'error');
+    } finally {
+      entrada.value = '';
+      entrada.focus();
+    }
+  }
+
+  document.getElementById('buscar-producto').addEventListener('click', agregarProducto);
+  entrada.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      agregarProducto();
+    }
+  });
+
+  cuerpoCarrito.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const item = carrito.get(button.dataset.codigo);
+    if (!item) return;
+    if (button.dataset.action === 'sumar') {
+      if (item.cantidad < item.stock) item.cantidad += 1;
+      else informar(`No hay más unidades disponibles. Stock: ${item.stock}.`, 'error');
+    } else if (button.dataset.action === 'restar') {
+      item.cantidad -= 1;
+      if (item.cantidad < 1) carrito.delete(button.dataset.codigo);
+    } else if (button.dataset.action === 'quitar') {
+      carrito.delete(button.dataset.codigo);
+    }
+    renderizarCarrito();
+  });
+
+  cuerpoCarrito.addEventListener('change', (event) => {
+    const input = event.target.closest('input[data-action="cantidad"]');
+    if (!input) return;
+    const item = carrito.get(input.dataset.codigo);
+    if (!item) return;
+    const cantidad = Number(input.value);
+    if (!Number.isSafeInteger(cantidad) || cantidad < 1 || cantidad > item.stock) {
+      informar(`Ingresa una cantidad entre 1 y ${item.stock}.`, 'error');
+      input.value = String(item.cantidad);
+      return;
+    }
+    item.cantidad = cantidad;
+    renderizarCarrito();
+  });
+
+  document.getElementById('confirmar-venta').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    informar('Registrando venta…');
+    try {
+      const response = await fetch('/ventas/confirmar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: Array.from(carrito, ([codigo_barras, item]) => ({ codigo_barras, cantidad: item.cantidad })) })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'No fue posible registrar la venta.');
+      carrito.clear();
+      renderizarCarrito();
+      informar(`Venta #${result.venta_id} registrada. Total: ${moneda.format(Number(result.total))}.`, 'success');
+    } catch (error) {
+      informar(error.message, 'error');
+      button.disabled = false;
+    } finally {
+      entrada.focus();
+    }
+  });
+
+  renderizarCarrito();
+</script>
+{% endblock %}
+

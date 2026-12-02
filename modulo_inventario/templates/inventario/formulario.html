@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+
+{% block title %}Registrar medicamento | Droguería{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">Módulo 1 · Inventario</p>
+    <h1>Registrar medicamento</h1>
+    <p class="muted">Los campos marcados con * son obligatorios. Si el código ya existe con los mismos datos, se agregará el lote nuevo.</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('inventario.lista') }}">Volver al inventario</a>
+</section>
+
+<form class="panel form-panel" method="post" action="{{ url_for('inventario.nuevo') }}">
+  <div class="form-grid">
+    <label>Código de barras *
+      <input name="codigo_barras" value="{{ form.get('codigo_barras', '') }}" maxlength="64" required autocomplete="off">
+    </label>
+    <label>Nombre del medicamento *
+      <input name="nombre" value="{{ form.get('nombre', '') }}" maxlength="180" required>
+    </label>
+    <label>Registro sanitario INVIMA *
+      <input name="registro_invima" value="{{ form.get('registro_invima', '') }}" maxlength="120" required>
+    </label>
+    <label>Lote *
+      <input name="lote" value="{{ form.get('lote', '') }}" maxlength="80" required>
+    </label>
+    <label>Fecha de vencimiento *
+      <input type="date" name="fecha_vencimiento" value="{{ form.get('fecha_vencimiento', '') }}" required>
+    </label>
+    <label>Presentación *
+      <input name="presentacion" placeholder="Ej. tabletas 500 mg" value="{{ form.get('presentacion', '') }}" maxlength="180" required>
+    </label>
+    <label>Unidad de empaque *
+      <select id="unidad-empaque" name="unidad_empaque" required>
+        <option value="">Selecciona una opción</option>
+        {% for unidad in ['caja', 'paquete', 'jarabe'] %}
+        <option value="{{ unidad }}" {% if form.get('unidad_empaque') == unidad %}selected{% endif %}>{{ unidad | capitalize }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label id="mililitros-grupo" {% if form.get('unidad_empaque') != 'jarabe' %}hidden{% endif %}>Mililitros *
+      <input type="number" min="0.01" step="0.01" name="mililitros" value="{{ form.get('mililitros', '') }}">
+    </label>
+    <label>Stock total por unidad *
+      <input type="number" name="stock" min="0" step="1" value="{{ form.get('stock', '') }}" required>
+    </label>
+    <label>Precio por unidad (COP) *
+      <input type="number" name="precio_unitario" min="0" step="0.01" value="{{ form.get('precio_unitario', '') }}" required>
+    </label>
+    <label>Laboratorio fabricante *
+      <input name="laboratorio" value="{{ form.get('laboratorio', '') }}" maxlength="180" required>
+    </label>
+    <label>Empresa proveedora *
+      <input name="empresa_proveedora" value="{{ form.get('empresa_proveedora', '') }}" maxlength="180" required>
+    </label>
+  </div>
+
+  <fieldset class="components-fieldset">
+    <legend>Componentes activos y concentración</legend>
+    <div id="componentes-lista">
+      {% set names = form.getlist('componente_nombre') if form.getlist else [] %}
+      {% set concentrations = form.getlist('componente_concentracion') if form.getlist else [] %}
+      {% if names %}
+        {% for nombre in names %}
+        <div class="component-row">
+          <input name="componente_nombre" aria-label="Componente activo" placeholder="Componente activo" value="{{ nombre }}">
+          <input name="componente_concentracion" aria-label="Concentración" placeholder="Concentración (ej. 500 mg)" value="{{ concentrations[loop.index0] if loop.index0 < concentrations|length else '' }}">
+          <button type="button" class="icon-button remove-component" aria-label="Quitar componente">−</button>
+        </div>
+        {% endfor %}
+      {% else %}
+      <div class="component-row">
+        <input name="componente_nombre" aria-label="Componente activo" placeholder="Componente activo">
+        <input name="componente_concentracion" aria-label="Concentración" placeholder="Concentración (ej. 500 mg)">
+        <button type="button" class="icon-button remove-component" aria-label="Quitar componente">−</button>
+      </div>
+      {% endif %}
+    </div>
+    <button type="button" class="button button-secondary button-small" id="agregar-componente">Agregar componente</button>
+  </fieldset>
+
+  <div class="form-actions">
+    <button class="button button-primary" type="submit">Guardar medicamento</button>
+  </div>
+</form>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const unidadEmpaque = document.getElementById('unidad-empaque');
+  const mililitrosGrupo = document.getElementById('mililitros-grupo');
+  const mililitrosInput = mililitrosGrupo.querySelector('input');
+
+  function actualizarMililitros() {
+    const esJarabe = unidadEmpaque.value === 'jarabe';
+    mililitrosGrupo.hidden = !esJarabe;
+    mililitrosInput.required = esJarabe;
+    if (!esJarabe) mililitrosInput.value = '';
+  }
+
+  unidadEmpaque.addEventListener('change', actualizarMililitros);
+  actualizarMililitros();
+
+  const componentesLista = document.getElementById('componentes-lista');
+  document.getElementById('agregar-componente').addEventListener('click', () => {
+    const row = document.createElement('div');
+    row.className = 'component-row';
+    row.innerHTML = '<input name="componente_nombre" aria-label="Componente activo" placeholder="Componente activo">' +
+      '<input name="componente_concentracion" aria-label="Concentración" placeholder="Concentración (ej. 500 mg)">' +
+      '<button type="button" class="icon-button remove-component" aria-label="Quitar componente">−</button>';
+    componentesLista.appendChild(row);
+  });
+
+  componentesLista.addEventListener('click', (event) => {
+    if (event.target.classList.contains('remove-component')) {
+      const rows = componentesLista.querySelectorAll('.component-row');
+      if (rows.length > 1) event.target.closest('.component-row').remove();
+      else event.target.closest('.component-row').querySelectorAll('input').forEach(input => input.value = '');
+    }
+  });
+</script>
+{% endblock %}
+

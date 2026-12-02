@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+
+{% block title %}Historial de ventas | Droguería{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">Módulo 2 · Ventas</p>
+    <h1>Historial de ventas</h1>
+    <p class="muted">Consulta las ventas y registra devoluciones parciales o completas.</p>
+  </div>
+  <a class="button button-primary" href="{{ url_for('ventas.punto_de_venta') }}">Nueva venta</a>
+</section>
+
+{% if ventas %}
+<section class="history-list">
+  {% for venta in ventas %}
+  <article class="panel history-card">
+    <div class="history-heading">
+      <div>
+        <p class="eyebrow">Venta #{{ venta.id }}</p>
+        <h2>{{ venta.fecha.strftime('%Y-%m-%d %H:%M') }}</h2>
+      </div>
+      <span class="status-badge {% if venta.estado_devolucion == 'Devuelta totalmente' %}status-returned{% elif venta.estado_devolucion == 'Devolución parcial' %}status-partial{% endif %}">
+        {{ venta.estado_devolucion }}
+      </span>
+    </div>
+
+    <div class="table-scroll">
+      <table class="history-table">
+        <thead>
+          <tr>
+            <th>Producto</th>
+            <th>Lote</th>
+            <th>Precio / unidad</th>
+            <th>Vendidas</th>
+            <th>Devueltas</th>
+            <th>Pendientes</th>
+            <th>Cantidad a devolver</th>
+            <th>Total original</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in venta['items'] %}
+          <tr>
+            <td>{{ item.nombre_producto }} <span class="table-subtext">{{ item.codigo_barras }}</span></td>
+            <td>{{ item.lote }}</td>
+            <td>{{ '$ {:,.2f}'.format(item.precio_unitario).replace(',', 'X').replace('.', ',').replace('X', '.') }}</td>
+            <td>{{ item.cantidad }}</td>
+            <td>{{ item.cantidad_devuelta }}</td>
+            <td>{{ item.cantidad_pendiente }}</td>
+            <td>
+              <input
+                class="return-quantity"
+                type="number"
+                min="0"
+                max="{{ item.cantidad_pendiente }}"
+                step="1"
+                value="0"
+                data-detalle-id="{{ item.id }}"
+                aria-label="Cantidad a devolver de {{ item.nombre_producto }}"
+                {% if item.cantidad_pendiente == 0 %}disabled{% endif %}>
+            </td>
+            <td>{{ '$ {:,.2f}'.format(item.total_linea).replace(',', 'X').replace('.', ',').replace('X', '.') }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="history-summary">
+      <div><span>Total original</span><strong>{{ '$ {:,.2f}'.format(venta.total).replace(',', 'X').replace('.', ',').replace('X', '.') }}</strong></div>
+      <div><span>Total devuelto</span><strong>{{ '$ {:,.2f}'.format(venta.devuelto).replace(',', 'X').replace('.', ',').replace('X', '.') }}</strong></div>
+      <div class="history-balance"><span>Saldo después de devoluciones</span><strong>{{ '$ {:,.2f}'.format(venta.saldo).replace(',', 'X').replace('.', ',').replace('X', '.') }}</strong></div>
+    </div>
+
+    {% if venta.devoluciones %}
+    <div class="return-history">
+      <strong>Devoluciones registradas</strong>
+      <ul>
+        {% for devolucion in venta.devoluciones %}
+        <li>
+          <strong>Devolución #{{ devolucion.id }}</strong> · {{ devolucion.fecha.strftime('%Y-%m-%d %H:%M') }} ·
+          {{ '$ {:,.2f}'.format(devolucion.total).replace(',', 'X').replace('.', ',').replace('X', '.') }}
+          <ul>
+            {% for item in devolucion['items'] %}
+            <li>{{ item.nombre }} · lote {{ item.lote }} · {{ item.cantidad }} unidad(es) · {{ '$ {:,.2f}'.format(item.total_linea).replace(',', 'X').replace('.', ',').replace('X', '.') }}</li>
+            {% endfor %}
+          </ul>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    {% if venta.puede_devolver %}
+    <form class="return-form" data-venta-id="{{ venta.id }}">
+      <p class="inline-message" data-feedback role="status" aria-live="polite"></p>
+      <button class="button button-secondary" type="submit">Registrar devolución seleccionada</button>
+    </form>
+    {% endif %}
+  </article>
+  {% endfor %}
+</section>
+{% else %}
+<section class="panel empty-state">
+  <h2>Aún no hay ventas registradas</h2>
+  <p>Las ventas confirmadas aparecerán aquí.</p>
+  <a class="button button-primary" href="{{ url_for('ventas.punto_de_venta') }}">Ir al punto de venta</a>
+</section>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const moneda = new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 2 });
+
+  document.querySelectorAll('.return-form').forEach((form) => {
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const feedback = form.querySelector('[data-feedback]');
+      const button = form.querySelector('button[type="submit"]');
+      const items = Array.from(
+        form.closest('.history-card').querySelectorAll('.return-quantity')
+      ).map((input) => ({
+        detalle_venta_id: Number(input.dataset.detalleId),
+        cantidad: Number(input.value)
+      })).filter((item) => item.cantidad > 0);
+
+      if (!items.length) {
+        feedback.textContent = 'Indica una cantidad mayor que cero en al menos un producto.';
+        feedback.className = 'inline-message error';
+        return;
+      }
+
+      button.disabled = true;
+      feedback.textContent = 'Registrando devolución…';
+      feedback.className = 'inline-message';
+
+      try {
+        const response = await fetch('/ventas/devoluciones', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            venta_id: Number(form.dataset.ventaId),
+            items
+          })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'No fue posible registrar la devolución.');
+        feedback.textContent = `${result.mensaje} Total devuelto: ${moneda.format(Number(result.total))}.`;
+        feedback.className = 'inline-message success';
+        window.setTimeout(() => window.location.reload(), 700);
+      } catch (error) {
+        feedback.textContent = error.message;
+        feedback.className = 'inline-message error';
+        button.disabled = false;
+      }
+    });
+  });
+</script>
+{% endblock %}

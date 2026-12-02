@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+
+{% block title %}Inventario | Droguería{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">Módulo 1</p>
+    <h1>Inventario</h1>
+    <p class="muted">Consulta los medicamentos y sus existencias por unidad.</p>
+  </div>
+  <a class="button button-primary" href="{{ url_for('inventario.nuevo') }}">Registrar medicamento</a>
+</section>
+
+<section class="panel table-panel">
+  {% if medicamentos %}
+  <div class="table-scroll">
+    <table>
+      <thead>
+        <tr>
+          <th>Medicamento</th>
+          <th>Código de barras</th>
+          <th>INVIMA</th>
+          <th>Lote</th>
+          <th>Vencimiento</th>
+          <th>Presentación</th>
+          <th>Stock del lote</th>
+          <th>Precio / unidad</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for medicamento in medicamentos %}
+        <tr>
+          <td>
+            <strong>{{ medicamento.nombre }}</strong>
+            {% if medicamento.componentes %}
+            <span class="table-subtext">{{ medicamento.componentes | join(', ') }}</span>
+            {% endif %}
+          </td>
+          <td>{{ medicamento.codigo_barras }}</td>
+          <td>{{ medicamento.registro_invima }}</td>
+          <td>{{ medicamento.codigo_lote }}</td>
+          <td>{{ medicamento.fecha_vencimiento.strftime('%Y-%m-%d') }}</td>
+          <td>{{ medicamento.presentacion }} · {{ medicamento.unidad_empaque }}{% if medicamento.mililitros %} ({{ medicamento.mililitros }} ml){% endif %}</td>
+          <td>{{ medicamento.stock_lote }} <span class="table-subtext">Total del medicamento: {{ medicamento.stock_total }}</span></td>
+          <td>{{ '$ {:,.2f}'.format(medicamento.precio_unitario).replace(',', 'X').replace('.', ',').replace('X', '.') }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty-state">
+    <h2>El inventario está vacío</h2>
+    <p>Registra el primer medicamento para comenzar.</p>
+    <a class="button button-primary" href="{{ url_for('inventario.nuevo') }}">Registrar medicamento</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
+

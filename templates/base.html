@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Droguería{% endblock %}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/estilos.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="{{ url_for('inventario.lista') }}">
+      <span class="brand-mark" aria-hidden="true">+</span>
+      <span><strong>Droguería</strong><small>Gestión local</small></span>
+    </a>
+    <nav aria-label="Navegación principal">
+      <a href="{{ url_for('inventario.lista') }}" class="{% if request.blueprint == 'inventario' %}active{% endif %}">Inventario</a>
+      <a href="{{ url_for('ventas.punto_de_venta') }}" class="{% if request.blueprint == 'ventas' %}active{% endif %}">Ventas</a>
+      <a href="{{ url_for('temperatura_humedad.inicio') }}" class="{% if request.blueprint == 'temperatura_humedad' %}active{% endif %}">Temperatura y humedad</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+      <div class="flash-stack">
+        {% for category, message in messages %}
+        <div class="flash flash-{{ category }}" role="status">{{ message }}</div>
+        {% endfor %}
+      </div>
+      {% endif %}
+    {% endwith %}
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">Gestión local de inventario y ventas</footer>
+  {% block scripts %}{% endblock %}
+</body>
+</html>
+
