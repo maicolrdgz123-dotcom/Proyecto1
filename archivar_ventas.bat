@@ -8,5 +8,5 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 if not exist "logs" mkdir "logs"
-".venv\Scripts\python.exe" archivar_ventas.py >> "logs\archivado_ventas.log" 2>&1
+".venv\Scripts\python.exe" archivar_ventas.py >> "logs\depuracion_ventas.log" 2>&1
 exit /b %ERRORLEVEL%

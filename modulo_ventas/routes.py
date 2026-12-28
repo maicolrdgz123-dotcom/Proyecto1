@@ -1,18 +1,16 @@
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
+import unicodedata
 
-from flask import flash, jsonify, redirect, render_template, request, url_for
+from flask import jsonify, render_template, request
 from psycopg2.extras import RealDictCursor
 
 from db import get_connection
 from modulo_ventas.archive_service import (
-    ArchiveError,
     COLOMBIA_TZ,
     _fetch_sale_records,
     history_sale,
-    load_archived_sales,
-    restore_archived_sale,
 )
 from modulo_ventas import ventas_bp
 
@@ -26,6 +24,61 @@ class SaleError(Exception):
 @ventas_bp.get("/")
 def punto_de_venta():
     return render_template("ventas/punto_de_venta.html")
+
+
+def _normalizar_busqueda(texto):
+    descompuesto = unicodedata.normalize("NFD", texto.casefold())
+    return "".join(
+        caracter
+        for caracter in descompuesto
+        if unicodedata.category(caracter) != "Mn"
+    )
+
+
+@ventas_bp.get("/api/buscar-productos")
+def buscar_productos_por_nombre():
+    consulta = request.args.get("q", "").strip()
+    if not consulta:
+        return jsonify(productos=[])
+
+    consulta_normalizada = _normalizar_busqueda(consulta)
+    hoy = datetime.now(COLOMBIA_TZ).date()
+    with get_connection() as connection:
+        with connection:
+            with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    """
+                    SELECT m.id, m.codigo_barras, m.nombre, m.precio_unitario,
+                           SUM(l.stock)::INTEGER AS stock
+                    FROM medicamentos AS m
+                    JOIN lotes_medicamento AS l ON l.medicamento_id = m.id
+                    WHERE m.activo = TRUE
+                      AND l.stock > 0
+                      AND l.fecha_vencimiento >= %s
+                    GROUP BY m.id
+                    ORDER BY m.nombre, m.codigo_barras
+                    """,
+                    (hoy,),
+                )
+                filas = cursor.fetchall()
+
+    productos = []
+    for fila in filas:
+        if consulta_normalizada not in _normalizar_busqueda(fila["nombre"]):
+            continue
+        productos.append(
+            {
+                "id": fila["id"],
+                "codigo_barras": fila["codigo_barras"],
+                "nombre": fila["nombre"],
+                "precio_unitario": str(fila["precio_unitario"]),
+                "stock": fila["stock"],
+            }
+        )
+        if len(productos) == 10:
+            break
+
+    return jsonify(productos=productos)
 
 
 @ventas_bp.get("/api/productos/<path:codigo_barras>")
@@ -236,8 +289,11 @@ def historial():
             error_filtro=str(error),
         ), 400
 
-    conditions = []
-    parameters = []
+    fecha_limite = datetime.now(COLOMBIA_TZ).date() - timedelta(days=6)
+    conditions = ["s.fecha >= %s"]
+    parameters = [
+        datetime.combine(fecha_limite, time.min, COLOMBIA_TZ)
+    ]
     if fecha_desde:
         conditions.append("s.fecha >= %s")
         parameters.append(datetime.combine(fecha_desde, time.min, COLOMBIA_TZ))
@@ -253,10 +309,8 @@ def historial():
             with connection.cursor(cursor_factory=RealDictCursor) as cursor:
                 cursor.execute(
                     f"""
-                    SELECT s.id, s.fecha, s.subtotal, s.total,
-                           (a.restaurada_en IS NOT NULL) AS restaurada
+                    SELECT s.id, s.fecha, s.subtotal, s.total
                     FROM ventas AS s
-                    LEFT JOIN ventas_archivadas AS a ON a.venta_id = s.id
                     {where_clause}
                     ORDER BY s.fecha DESC, s.id DESC
                     """,
@@ -265,94 +319,19 @@ def historial():
                 active_rows = [dict(row) for row in cursor.fetchall()]
                 sale_ids = [row["id"] for row in active_rows]
                 records_by_id = _fetch_sale_records(cursor, sale_ids)
-                archive_conditions = []
-                archive_parameters = []
-                if fecha_desde:
-                    archive_conditions.append("a.fecha_venta >= %s")
-                    archive_parameters.append(
-                        datetime.combine(fecha_desde, time.min, COLOMBIA_TZ)
-                    )
-                if fecha_hasta and fecha_hasta < date.max:
-                    archive_conditions.append("a.fecha_venta < %s")
-                    archive_parameters.append(
-                        datetime.combine(
-                            fecha_hasta + timedelta(days=1), time.min, COLOMBIA_TZ
-                        )
-                    )
-                archive_where = (
-                    f"WHERE {' AND '.join(archive_conditions)}"
-                    if archive_conditions
-                    else ""
-                )
-                cursor.execute(
-                    f"""
-                    SELECT a.venta_id, a.archivo
-                    FROM ventas_archivadas AS a
-                    {archive_where}
-                    """,
-                    tuple(archive_parameters),
-                )
-                registered_archives = {
-                    row["venta_id"]: row["archivo"] for row in cursor.fetchall()
-                }
 
     ventas = [
-        history_sale(
-            records_by_id[row["id"]],
-            restored=row["restaurada"],
-        )
+        history_sale(records_by_id[row["id"]])
         for row in active_rows
         if row["id"] in records_by_id
     ]
-    active_ids = {sale["id"] for sale in ventas}
-    archive_error = None
-    try:
-        archived = load_archived_sales(set(registered_archives.values()))
-        missing_ids = sorted(set(registered_archives) - set(archived))
-        if missing_ids:
-            raise ArchiveError(
-                "No se encontraron ZIP para las ventas archivadas "
-                f"{', '.join(map(str, missing_ids[:10]))}.",
-                500,
-            )
-        for sale_id, entry in archived.items():
-            if sale_id in active_ids:
-                continue
-            venta = history_sale(entry["registro"], archived=True)
-            sale_day = venta["fecha"].astimezone(COLOMBIA_TZ).date()
-            if fecha_desde and sale_day < fecha_desde:
-                continue
-            if fecha_hasta and sale_day > fecha_hasta:
-                continue
-            venta["archivo"] = entry["archivo"]
-            ventas.append(venta)
-    except ArchiveError as error:
-        archive_error = str(error)
-
-    ventas.sort(key=lambda sale: (sale["fecha"], sale["id"]), reverse=True)
     return render_template(
         "ventas/historial.html",
         ventas=ventas,
         desde=desde,
         hasta=hasta,
-        error_archivo=archive_error,
-    ), (500 if archive_error else 200)
-
-
-@ventas_bp.post("/archivadas/<int:venta_id>/restaurar")
-def restaurar_venta_archivada(venta_id):
-    try:
-        restore_archived_sale(venta_id)
-        flash(
-            f"Venta #{venta_id} restaurada para consulta. El inventario no fue modificado.",
-            "success",
-        )
-    except ArchiveError as error:
-        flash(str(error), "error")
-
-    desde = request.form.get("desde", "").strip()
-    hasta = request.form.get("hasta", "").strip()
-    return redirect(url_for("ventas.historial", desde=desde or None, hasta=hasta or None))
+        error_filtro=None,
+    )
 
 
 def _devolucion_solicitada(payload):

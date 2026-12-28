@@ -1,12 +1,10 @@
 import hashlib
 import json
 import os
-import tempfile
-import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
-from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from psycopg2.extras import RealDictCursor
 
@@ -26,24 +24,6 @@ class ArchiveError(Exception):
     def __init__(self, message, status_code=409):
         super().__init__(message)
         self.status_code = status_code
-
-
-def _json_default(value):
-    if isinstance(value, (date, datetime)):
-        return value.isoformat()
-    if isinstance(value, Decimal):
-        return str(value)
-    raise TypeError(f"No se puede serializar el tipo {type(value).__name__}.")
-
-
-def _json_bytes(value):
-    return json.dumps(
-        value,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        default=_json_default,
-    ).encode("utf-8")
 
 
 def _timestamp(value):
@@ -165,34 +145,6 @@ def _read_archive(path):
     return manifest, decoded_sales
 
 
-def load_archived_sales(archive_names=None):
-    if not ARCHIVE_DIR.exists():
-        return {}
-
-    selected_names = set(archive_names) if archive_names is not None else None
-    archived = {}
-    for path in sorted(ARCHIVE_DIR.glob("ventas_*.zip")):
-        if selected_names is not None and path.name not in selected_names:
-            continue
-        manifest, records = _read_archive(path)
-        for record in records:
-            sale_id = record["venta"]["id"]
-            existing = archived.get(sale_id)
-            if existing:
-                if _json_bytes(existing["registro"]) != _json_bytes(record):
-                    raise ArchiveError(
-                        f"La venta #{sale_id} aparece con datos distintos en varios ZIP.",
-                        500,
-                    )
-                continue
-            archived[sale_id] = {
-                "registro": record,
-                "archivo": path.name,
-                "archivado_en": manifest.get("creado_en"),
-            }
-    return archived
-
-
 def _fetch_sale_records(cursor, sale_ids):
     if not sale_ids:
         return {}
@@ -256,342 +208,91 @@ def _fetch_sale_records(cursor, sale_ids):
     return records
 
 
-def _write_archive(records):
-    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-    sales_bytes = _json_bytes({"ventas": records})
-    sales_dates = [
-        _timestamp(record["venta"]["fecha"]).astimezone(COLOMBIA_TZ).date()
-        for record in records
-    ]
-    created_at = datetime.now(timezone.utc)
-    suffix = uuid.uuid4().hex[:8]
-    name = f"ventas_{created_at:%Y%m%dT%H%M%S}_{suffix}.zip"
-    final_path = ARCHIVE_DIR / name
-    temporary_path = None
+def purge_expired_sales(now=None):
+    reference = now or datetime.now(COLOMBIA_TZ)
+    if reference.tzinfo is None:
+        reference = reference.replace(tzinfo=COLOMBIA_TZ)
+    cutoff_date = reference.astimezone(COLOMBIA_TZ).date() - timedelta(days=6)
+    cutoff = datetime.combine(cutoff_date, time.min, COLOMBIA_TZ)
 
-    manifest = {
-        "formato": ARCHIVE_FORMAT_VERSION,
-        "creado_en": created_at.isoformat(),
-        "fecha_desde": min(sales_dates).isoformat(),
-        "fecha_hasta": max(sales_dates).isoformat(),
-        "cantidad_ventas": len(records),
-        "ids_ventas": [record["venta"]["id"] for record in records],
-        "sha256_ventas": hashlib.sha256(sales_bytes).hexdigest(),
-    }
-
-    try:
-        with tempfile.NamedTemporaryFile(
-            prefix="ventas_",
-            suffix=".tmp",
-            dir=ARCHIVE_DIR,
-            delete=False,
-        ) as temporary:
-            temporary_path = Path(temporary.name)
-
-        with ZipFile(temporary_path, "w", compression=ZIP_DEFLATED) as archive:
-            archive.writestr("manifiesto.json", _json_bytes(manifest))
-            archive.writestr("ventas.json", sales_bytes)
-
-        os.replace(temporary_path, final_path)
-        _read_archive(final_path)
-        return name
-    except Exception:
-        if temporary_path and temporary_path.exists():
-            temporary_path.unlink()
-        if final_path.exists():
-            final_path.unlink()
-        raise
-
-
-def _canonical_record(record):
-    return _json_bytes(record)
-
-
-def archive_due_sales(now=None):
-    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=30)
-    ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
-
-    with get_connection() as connection:
-        with connection:
-            with connection.cursor(cursor_factory=RealDictCursor) as cursor:
-                cursor.execute("SELECT archivo FROM ventas_archivadas")
-                registered_files = {row["archivo"] for row in cursor.fetchall()}
-                disk_files = {
-                    path.name for path in ARCHIVE_DIR.glob("ventas_*.zip")
-                }
-                missing_files = sorted(registered_files - disk_files)
-                if missing_files:
-                    raise ArchiveError(
-                        "Faltan archivos ZIP registrados: "
-                        f"{', '.join(missing_files[:10])}. "
-                        "No se archivaron ni borraron más ventas.",
-                        500,
-                    )
-                orphan_files = disk_files - registered_files
-                archived_files = load_archived_sales(orphan_files)
-
-                cursor.execute(
-                    """
-                    SELECT s.id
-                    FROM ventas AS s
-                    LEFT JOIN ventas_archivadas AS a ON a.venta_id = s.id
-                    WHERE s.fecha <= %s AND a.venta_id IS NULL
-                    ORDER BY s.fecha, s.id
-                    FOR UPDATE OF s SKIP LOCKED
-                    """,
-                    (cutoff,),
-                )
-                sale_ids = [row["id"] for row in cursor.fetchall()]
-                if not sale_ids:
-                    return 0
-
-                records_by_id = _fetch_sale_records(
-                    cursor,
-                    sale_ids,
-                )
-                batch_records = []
-                archive_by_id = {}
-                for sale_id in sale_ids:
-                    record = records_by_id.get(sale_id)
-                    if record is None:
-                        raise ArchiveError(
-                            f"No se pudieron reunir los datos de la venta #{sale_id}.",
-                            500,
-                        )
-                    previous = archived_files.get(sale_id)
-                    if previous:
-                        if _canonical_record(previous["registro"]) != _canonical_record(record):
-                            raise ArchiveError(
-                                f"La venta #{sale_id} ya existe en un ZIP, pero sus datos cambiaron. "
-                                "Se conservará en PostgreSQL para revisión.",
-                                500,
-                            )
-                        archive_by_id[sale_id] = previous["archivo"]
-                    else:
-                        batch_records.append(record)
-
-                new_archive = _write_archive(batch_records) if batch_records else None
-                for record in batch_records:
-                    archive_by_id[record["venta"]["id"]] = new_archive
-
-                cursor.executemany(
-                    """
-                    INSERT INTO ventas_archivadas (venta_id, archivo, fecha_venta)
-                    VALUES (%s, %s, %s)
-                    ON CONFLICT (venta_id) DO NOTHING
-                    """,
-                    [
-                        (
-                            sale_id,
-                            archive_by_id[sale_id],
-                            records_by_id[sale_id]["venta"]["fecha"],
-                        )
-                        for sale_id in sale_ids
-                    ],
-                )
-
-                cursor.execute(
-                    """
-                    DELETE FROM detalle_devoluciones AS dd
-                    USING devoluciones AS r
-                    WHERE dd.devolucion_id = r.id AND r.venta_id = ANY(%s)
-                    """,
-                    (sale_ids,),
-                )
-                cursor.execute(
-                    "DELETE FROM devoluciones WHERE venta_id = ANY(%s)",
-                    (sale_ids,),
-                )
-                cursor.execute(
-                    "DELETE FROM detalle_ventas WHERE venta_id = ANY(%s)",
-                    (sale_ids,),
-                )
-                cursor.execute("DELETE FROM ventas WHERE id = ANY(%s)", (sale_ids,))
-
-    return len(sale_ids)
-
-
-def _sync_sequence(cursor, table_name, sequence_name, restored_max):
-    cursor.execute(f"SELECT last_value FROM {sequence_name}")
-    sequence_value = cursor.fetchone()[0]
-    cursor.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table_name}")
-    table_max = cursor.fetchone()[0]
-    cursor.execute(
-        "SELECT setval(%s::regclass, %s, true)",
-        (sequence_name, max(sequence_value, table_max, restored_max, 1)),
+    archive_paths = (
+        sorted(path for path in ARCHIVE_DIR.glob("ventas_*.zip") if path.is_file())
+        if ARCHIVE_DIR.exists()
+        else []
     )
+    archived_sale_ids = set()
+    for path in archive_paths:
+        _, records = _read_archive(path)
+        for record in records:
+            sale_id = record["venta"]["id"]
+            if record["venta"]["fecha"] >= cutoff:
+                raise ArchiveError(
+                    f"El ZIP {path.name} contiene la venta #{sale_id} dentro "
+                    "del plazo de siete días. No se eliminó ningún dato.",
+                    409,
+                )
+            archived_sale_ids.add(sale_id)
 
+    zip_deleted = 0
+    for path in archive_paths:
+        path.unlink()
+        zip_deleted += 1
 
-def restore_archived_sale(sale_id):
     with get_connection() as connection:
         with connection:
             with connection.cursor() as cursor:
                 cursor.execute(
-                    "SELECT archivo FROM ventas_archivadas WHERE venta_id = %s",
-                    (sale_id,),
+                    "SELECT id FROM ventas WHERE fecha < %s ORDER BY id FOR UPDATE",
+                    (cutoff,),
                 )
-                archive_row = cursor.fetchone()
-                if not archive_row:
-                    raise ArchiveError(
-                        f"No se encontró la venta archivada #{sale_id}.", 404
-                    )
-                archived = load_archived_sales({archive_row[0]}).get(sale_id)
-                if not archived:
-                    raise ArchiveError(
-                        f"El ZIP registrado para la venta #{sale_id} no contiene esa venta.",
-                        500,
-                    )
-
-                record = archived["registro"]
-                sale = record["venta"]
-                details = record["detalles"]
-                returns = record["devoluciones"]
-
-                cursor.execute("SELECT 1 FROM ventas WHERE id = %s", (sale_id,))
-                if cursor.fetchone():
-                    raise ArchiveError(
-                        f"La venta #{sale_id} ya está en PostgreSQL.", 409
-                    )
-
-                medication_ids = sorted({item["medicamento_id"] for item in details})
-                lot_ids = sorted({item["lote_id"] for item in details})
-                if medication_ids:
-                    cursor.execute(
-                        "SELECT id FROM medicamentos WHERE id = ANY(%s)",
-                        (medication_ids,),
-                    )
-                    present = {row[0] for row in cursor.fetchall()}
-                    missing = sorted(set(medication_ids) - present)
-                    if missing:
-                        raise ArchiveError(
-                            "No se puede restaurar la venta porque faltan medicamentos "
-                            f"del inventario (IDs: {', '.join(map(str, missing))})."
-                        )
-                if lot_ids:
-                    cursor.execute(
-                        "SELECT id FROM lotes_medicamento WHERE id = ANY(%s)",
-                        (lot_ids,),
-                    )
-                    present = {row[0] for row in cursor.fetchall()}
-                    missing = sorted(set(lot_ids) - present)
-                    if missing:
-                        raise ArchiveError(
-                            "No se puede restaurar la venta porque faltan lotes "
-                            f"del inventario (IDs: {', '.join(map(str, missing))})."
-                        )
+                sale_ids = {row[0] for row in cursor.fetchall()}
+                sale_ids.update(archived_sale_ids)
 
                 cursor.execute(
                     """
-                    INSERT INTO ventas (id, fecha, subtotal, total)
-                    VALUES (%s, %s, %s, %s)
+                    SELECT venta_id
+                    FROM ventas_archivadas
+                    WHERE fecha_venta < %s
                     """,
-                    (sale["id"], sale["fecha"], sale["subtotal"], sale["total"]),
+                    (cutoff,),
                 )
+                sale_ids.update(row[0] for row in cursor.fetchall())
+                sale_ids = sorted(sale_ids)
 
-                for item in details:
+                if sale_ids:
                     cursor.execute(
                         """
-                        INSERT INTO detalle_ventas (
-                            id, venta_id, medicamento_id, lote_id, nombre_producto,
-                            codigo_barras, lote, cantidad, precio_unitario, total_linea
-                        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        DELETE FROM detalle_devoluciones AS dd
+                        USING devoluciones AS d
+                        WHERE dd.devolucion_id = d.id
+                          AND d.venta_id = ANY(%s)
                         """,
-                        (
-                            item["id"],
-                            item["venta_id"],
-                            item["medicamento_id"],
-                            item["lote_id"],
-                            item["nombre_producto"],
-                            item["codigo_barras"],
-                            item["lote"],
-                            item["cantidad"],
-                            item["precio_unitario"],
-                            item["total_linea"],
-                        ),
+                        (sale_ids,),
                     )
-
-                for return_record in returns:
-                    header = return_record["devolucion"]
+                    cursor.execute(
+                        "DELETE FROM devoluciones WHERE venta_id = ANY(%s)",
+                        (sale_ids,),
+                    )
+                    cursor.execute(
+                        "DELETE FROM detalle_ventas WHERE venta_id = ANY(%s)",
+                        (sale_ids,),
+                    )
+                    cursor.execute(
+                        "DELETE FROM ventas WHERE id = ANY(%s)",
+                        (sale_ids,),
+                    )
                     cursor.execute(
                         """
-                        INSERT INTO devoluciones (id, venta_id, fecha, subtotal, total)
-                        VALUES (%s, %s, %s, %s, %s)
+                        DELETE FROM ventas_archivadas
+                        WHERE venta_id = ANY(%s)
                         """,
-                        (
-                            header["id"],
-                            header["venta_id"],
-                            header["fecha"],
-                            header["subtotal"],
-                            header["total"],
-                        ),
+                        (sale_ids,),
                     )
-                    for item in return_record["detalles"]:
-                        cursor.execute(
-                            """
-                            INSERT INTO detalle_devoluciones (
-                                id, devolucion_id, detalle_venta_id, cantidad,
-                                precio_unitario, total_linea
-                            ) VALUES (%s, %s, %s, %s, %s, %s)
-                            """,
-                            (
-                                item["id"],
-                                item["devolucion_id"],
-                                item["detalle_venta_id"],
-                                item["cantidad"],
-                                item["precio_unitario"],
-                                item["total_linea"],
-                            ),
-                        )
 
-                cursor.execute(
-                    """
-                    INSERT INTO ventas_archivadas (venta_id, archivo, fecha_venta)
-                    VALUES (%s, %s, %s)
-                    ON CONFLICT (venta_id) DO NOTHING
-                    """,
-                    (sale_id, archived["archivo"], sale["fecha"]),
-                )
-                cursor.execute(
-                    """
-                    UPDATE ventas_archivadas
-                    SET restaurada_en = CURRENT_TIMESTAMP
-                    WHERE venta_id = %s
-                    """,
-                    (sale_id,),
-                )
-
-                _sync_sequence(cursor, "ventas", "ventas_id_seq", sale["id"])
-                _sync_sequence(
-                    cursor,
-                    "detalle_ventas",
-                    "detalle_ventas_id_seq",
-                    max((item["id"] for item in details), default=0),
-                )
-                _sync_sequence(
-                    cursor,
-                    "devoluciones",
-                    "devoluciones_id_seq",
-                    max(
-                        (item["devolucion"]["id"] for item in returns),
-                        default=0,
-                    ),
-                )
-                return_detail_ids = [
-                    item["id"]
-                    for entry in returns
-                    for item in entry["detalles"]
-                ]
-                _sync_sequence(
-                    cursor,
-                    "detalle_devoluciones",
-                    "detalle_devoluciones_id_seq",
-                    max(return_detail_ids, default=0),
-                )
-
-    return record
+    return {"ventas": len(sale_ids), "zips": zip_deleted}
 
 
-def history_sale(record, archived=False, restored=False):
+def history_sale(record):
     sale = record["venta"]
     items = []
     returned_by_detail = {}
@@ -649,15 +350,12 @@ def history_sale(record, archived=False, restored=False):
         "saldo": sale["total"] - total_returned,
         "estado_devolucion": _return_status(items),
         "puede_devolver": (
-            not archived
-            and today <= sale_day + timedelta(days=6)
+            today <= sale_day + timedelta(days=6)
             and any(item["cantidad_pendiente"] > 0 for item in items)
         ),
         "tiene_pendientes": any(
             item["cantidad_pendiente"] > 0 for item in items
         ),
-        "es_archivada": archived,
-        "es_restaurada": restored,
     }
 
 

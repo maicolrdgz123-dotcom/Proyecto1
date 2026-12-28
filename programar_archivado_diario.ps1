@@ -32,7 +32,7 @@ Register-ScheduledTask `
     -Trigger $trigger `
     -Settings $settings `
     -Principal $principal `
-    -Description "Archiva en ZIP las ventas que cumplieron 30 días." `
+    -Description "Elimina diariamente las ventas y ZIP que superaron siete días calendario." `
     -Force | Out-Null
 
-Write-Host "Tarea creada: $taskName. Se ejecutará diariamente a las 3:00 a. m. cuando la sesión esté disponible."
+Write-Host "Tarea creada: $taskName. La depuración se ejecutará diariamente a las 3:00 a. m. cuando la sesión esté disponible."
