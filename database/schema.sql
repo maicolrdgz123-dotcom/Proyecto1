@@ -37,60 +37,6 @@ CREATE TABLE IF NOT EXISTS componentes_activos (
     concentracion VARCHAR(100) NOT NULL CHECK (BTRIM(concentracion) <> '')
 );
 
-CREATE TABLE IF NOT EXISTS ventas (
-    id BIGSERIAL PRIMARY KEY,
-    fecha TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    subtotal NUMERIC(14, 2) NOT NULL CHECK (subtotal >= 0),
-    total NUMERIC(14, 2) NOT NULL CHECK (total >= 0)
-);
-
-CREATE TABLE IF NOT EXISTS ventas_archivadas (
-    venta_id BIGINT PRIMARY KEY,
-    archivo VARCHAR(255) NOT NULL CHECK (BTRIM(archivo) <> ''),
-    fecha_venta TIMESTAMPTZ NOT NULL,
-    archivada_en TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    restaurada_en TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_ventas_archivadas_fecha
-    ON ventas_archivadas (fecha_venta);
-
-CREATE TABLE IF NOT EXISTS detalle_ventas (
-    id BIGSERIAL PRIMARY KEY,
-    venta_id BIGINT NOT NULL REFERENCES ventas(id) ON DELETE CASCADE,
-    medicamento_id BIGINT NOT NULL REFERENCES medicamentos(id),
-    lote_id BIGINT NOT NULL REFERENCES lotes_medicamento(id),
-    nombre_producto VARCHAR(180) NOT NULL,
-    codigo_barras VARCHAR(64) NOT NULL,
-    lote VARCHAR(80) NOT NULL,
-    cantidad INTEGER NOT NULL CHECK (cantidad > 0),
-    precio_unitario NUMERIC(14, 2) NOT NULL CHECK (precio_unitario >= 0),
-    total_linea NUMERIC(14, 2) NOT NULL CHECK (total_linea >= 0)
-);
-
-CREATE TABLE IF NOT EXISTS devoluciones (
-    id BIGSERIAL PRIMARY KEY,
-    venta_id BIGINT NOT NULL REFERENCES ventas(id),
-    fecha TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    subtotal NUMERIC(14, 2) NOT NULL CHECK (subtotal >= 0),
-    total NUMERIC(14, 2) NOT NULL CHECK (total >= 0)
-);
-
-CREATE TABLE IF NOT EXISTS detalle_devoluciones (
-    id BIGSERIAL PRIMARY KEY,
-    devolucion_id BIGINT NOT NULL REFERENCES devoluciones(id) ON DELETE CASCADE,
-    detalle_venta_id BIGINT NOT NULL REFERENCES detalle_ventas(id),
-    cantidad INTEGER NOT NULL CHECK (cantidad > 0),
-    precio_unitario NUMERIC(14, 2) NOT NULL CHECK (precio_unitario >= 0),
-    total_linea NUMERIC(14, 2) NOT NULL CHECK (total_linea >= 0),
-    UNIQUE (devolucion_id, detalle_venta_id)
-);
-
 CREATE INDEX IF NOT EXISTS idx_medicamentos_vencimiento
     ON lotes_medicamento (fecha_vencimiento);
-CREATE INDEX IF NOT EXISTS idx_ventas_fecha
-    ON ventas (fecha, id);
-CREATE INDEX IF NOT EXISTS idx_detalle_ventas_venta
-    ON detalle_ventas (venta_id);
-CREATE INDEX IF NOT EXISTS idx_detalle_devoluciones_venta
-    ON detalle_devoluciones (detalle_venta_id);
 

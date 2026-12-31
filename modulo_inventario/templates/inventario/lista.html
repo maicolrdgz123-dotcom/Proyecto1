@@ -62,7 +62,7 @@
             <div class="inventory-actions">
               <a class="button button-secondary button-small" href="{{ url_for('inventario.editar', medicamento_id=medicamento.id, q=busqueda or None) }}">Editar</a>
               {% if medicamento.activo %}
-              <form method="post" action="{{ url_for('inventario.inactivar', medicamento_id=medicamento.id) }}" onsubmit="return confirm('¿Inactivar este medicamento? Sus lotes y existencias se conservarán, pero no podrá venderse.');">
+              <form method="post" action="{{ url_for('inventario.inactivar', medicamento_id=medicamento.id) }}" onsubmit="return confirm('¿Inactivar este medicamento? Sus lotes y existencias se conservarán y el registro quedará marcado como inactivo.');">
                 <input type="hidden" name="q" value="{{ busqueda }}">
                 <button class="button button-danger button-small" type="submit">Inactivar</button>
               </form>
@@ -85,6 +85,7 @@
                 <span><strong>{{ lote.codigo_lote }}</strong></span>
                 <span>Vence: {{ lote.fecha_vencimiento.strftime('%Y-%m-%d') }}</span>
                 <span>Stock: {{ lote.stock }}</span>
+                <a class="button button-secondary button-small" href="{{ url_for('inventario.actualizar_stock', lote_id=lote.id, q=busqueda or None) }}">Actualizar stock</a>
               </li>
               {% endfor %}
             </ul>

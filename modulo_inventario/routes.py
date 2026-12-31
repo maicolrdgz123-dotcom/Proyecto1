@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal, InvalidOperation
 
 import psycopg2
-from flask import flash, redirect, render_template, request, url_for
+from flask import abort, flash, redirect, render_template, request, url_for
 from psycopg2.extras import RealDictCursor
 from werkzeug.datastructures import MultiDict
 
@@ -474,4 +474,58 @@ def inactivar(medicamento_id):
 @inventario_bp.post("/<int:medicamento_id>/activar")
 def activar(medicamento_id):
     return _cambiar_estado(medicamento_id, True)
+
+
+@inventario_bp.route("/lotes/<int:lote_id>/stock", methods=["GET", "POST"])
+def actualizar_stock(lote_id):
+    busqueda = request.values.get("q", "").strip()
+    nuevo_stock = None
+    error = None
+
+    if request.method == "POST":
+        stock_texto = request.form.get("stock", "").strip()
+        try:
+            nuevo_stock = int(stock_texto)
+        except ValueError:
+            error = "El stock debe ser un entero entre 0 y 2.147.483.647."
+        else:
+            if nuevo_stock < 0 or nuevo_stock > 2147483647:
+                error = "El stock debe ser un entero entre 0 y 2.147.483.647."
+
+    with get_connection() as connection:
+        with connection:
+            with connection.cursor(cursor_factory=RealDictCursor) as cursor:
+                cursor.execute(
+                    """
+                    SELECT l.id, l.medicamento_id, l.codigo_lote,
+                           l.fecha_vencimiento, l.stock, m.nombre,
+                           m.codigo_barras
+                    FROM lotes_medicamento AS l
+                    JOIN medicamentos AS m ON m.id = l.medicamento_id
+                    WHERE l.id = %s
+                    FOR UPDATE OF l
+                    """,
+                    (lote_id,),
+                )
+                lote = cursor.fetchone()
+                if not lote:
+                    abort(404)
+
+                if request.method == "POST" and error is None:
+                    cursor.execute(
+                        "UPDATE lotes_medicamento SET stock = %s WHERE id = %s",
+                        (nuevo_stock, lote_id),
+                    )
+
+    if request.method == "POST" and error is None:
+        flash("Existencia actualizada para el lote.", "success")
+        return redirect(url_for("inventario.lista", q=busqueda or None))
+
+    return render_template(
+        "inventario/ajustar_stock.html",
+        lote=lote,
+        stock=nuevo_stock if nuevo_stock is not None else lote["stock"],
+        error=error,
+        busqueda=busqueda,
+    ), 400 if error else 200
 

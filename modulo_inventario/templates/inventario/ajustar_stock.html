@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Actualizar stock | Inventario{% endblock %}
+
+{% block content %}
+<section class="page-heading">
+  <div>
+    <p class="eyebrow">Inventario · Existencias por lote</p>
+    <h1>Actualizar stock</h1>
+    <p class="muted">Registra la cantidad física actual del lote después de las ventas manuales.</p>
+  </div>
+  <a class="button button-secondary" href="{{ url_for('inventario.lista', q=busqueda or None) }}">Volver al inventario</a>
+</section>
+
+<section class="panel form-panel stock-adjustment-panel">
+  <dl class="stock-adjustment-details">
+    <div><dt>Medicamento</dt><dd>{{ lote.nombre }}</dd></div>
+    <div><dt>Código de barras</dt><dd>{{ lote.codigo_barras }}</dd></div>
+    <div><dt>Lote</dt><dd>{{ lote.codigo_lote }}</dd></div>
+    <div><dt>Vencimiento</dt><dd>{{ lote.fecha_vencimiento.strftime('%Y-%m-%d') }}</dd></div>
+    <div><dt>Stock actual</dt><dd>{{ lote.stock }}</dd></div>
+  </dl>
+
+  {% if error %}
+  <p class="inline-message error" role="alert">{{ error }}</p>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('inventario.actualizar_stock', lote_id=lote.id) }}">
+    <input type="hidden" name="q" value="{{ busqueda }}">
+    <label for="stock">Cantidad física actual del lote</label>
+    <input id="stock" name="stock" type="number" min="0" step="1" value="{{ stock }}" required autofocus>
+    <p class="form-hint">Esta cantidad reemplaza el stock actual. El ajuste no registra una venta ni modifica otros lotes.</p>
+    <div class="form-actions">
+      <a class="button button-secondary" href="{{ url_for('inventario.lista', q=busqueda or None) }}">Cancelar</a>
+      <button class="button button-primary" type="submit">Guardar stock</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

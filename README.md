@@ -1,14 +1,14 @@
 # Proyecto Padre
 
-Aplicación local mínima para inventario y ventas de una droguería. Su organización separa cada función en un módulo independiente de Flask: `modulo_inventario`, `modulo_ventas` y `modulo_temperatura_humedad`. La estructura modular toma como referencia el patrón de aplicaciones independientes del [repositorio oficial de Odoo](https://github.com/odoo/odoo).
+Aplicación local para administrar el inventario de una droguería. La aplicación Flask mantiene dos módulos: `modulo_inventario` y `modulo_temperatura_humedad`. El registro de ventas se lleva manualmente fuera del sistema.
 
 ## Requisitos
 
-- Python 3.10 o superior.
+- Python 3.10 o superior para ejecutar desde el código fuente.
 - PostgreSQL instalado y en ejecución.
 - PowerShell o una terminal compatible.
 
-## Instalación en Windows
+## Instalación desde el código fuente
 
 Desde la carpeta `Proyecto Padre`:
 
@@ -18,13 +18,13 @@ py -3 -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-Crea la base de datos (si aún no existe):
+Crea la base de datos si aún no existe:
 
 ```powershell
 psql -U postgres -c "CREATE DATABASE drogueria_db;"
 ```
 
-Copia `.env.example` a `.env` y actualiza `DATABASE_URL` con el usuario y la contraseña de PostgreSQL de tu equipo. Luego crea las tablas e inicia la aplicación:
+Copia `.env.example` a `.env` y actualiza `DATABASE_URL` con el usuario y la contraseña de PostgreSQL de tu equipo. Luego inicializa las tablas e inicia la aplicación:
 
 ```powershell
 Copy-Item .env.example .env
@@ -33,33 +33,29 @@ python init_db.py
 python app.py
 ```
 
-Abre [http://127.0.0.1:5000](http://127.0.0.1:5000). El primer acceso muestra el inventario. Para detener el servidor, presiona `Ctrl+C` en la terminal.
+Abre [http://127.0.0.1:5000](http://127.0.0.1:5000). Para detener el servidor, presiona `Ctrl+C` en la terminal.
 
-Cuando una actualización agregue tablas nuevas, vuelve a ejecutar `python init_db.py` antes de iniciar la aplicación. El esquema crea las tablas que falten y conserva los registros existentes.
+## Inventario
 
-## Historial y devoluciones
+El inventario agrupa cada medicamento una sola vez y muestra sus lotes. Permite buscar por coincidencias parciales de nombre sin distinguir mayúsculas ni tildes; editar datos generales; activar o inactivar medicamentos; y registrar nuevos medicamentos y lotes.
 
-El historial permite filtrar por fecha y muestra solo las ventas de los últimos siete días calendario. El día de compra cuenta como el primer día. La tarea diaria de las 3:00 a. m. elimina las ventas cuando vence ese plazo, junto con sus detalles, devoluciones, metadatos de archivo y archivos ZIP de `archivos_ventas`. Las ventas vencidas dejan de aparecer en el historial y no se pueden restaurar. Los consecutivos de venta no se reinician.
+Cada lote tiene una acción **Actualizar stock**. Allí se escribe la cantidad física total contada para ese lote. El valor debe ser un entero no negativo; al guardarlo reemplaza únicamente el stock de ese lote. El stock total del medicamento se recalcula sumando sus lotes. Este ajuste no registra una venta ni modifica los demás lotes.
 
-Las devoluciones se aceptan durante los primeros siete días calendario, contando el día de compra como el primer día. La depuración conserva la venta durante esa ventana y la elimina en la primera ejecución diaria posterior a su vencimiento.
+Las ventas y sus soportes se gestionan manualmente fuera de esta aplicación. Después de una venta, actualiza el conteo del lote correspondiente para mantener el inventario al día.
 
-El proceso se ejecuta con `archivar_ventas.bat`, nombre conservado para que la tarea programada existente siga funcionando. También puedes iniciarlo manualmente con ese archivo. El resultado se registra en `logs/depuracion_ventas.log`. Para registrar o actualizar la tarea diaria en Windows, ejecuta `programar_archivado_diario.ps1` desde PowerShell en la carpeta del proyecto.
+## Temperatura y humedad
 
-La tarea conserva el nombre `Proyecto Padre - Archivado diario de ventas` por compatibilidad con la instalación existente; su descripción y operación corresponden ahora a la depuración.
+El módulo tiene una página independiente con el marcador “En desarrollo”. Todavía no lee sensores.
 
-La versión actual solo registra ventas. **No genera facturas electrónicas ni transmite documentos a la DIAN**; esa función se añadirá cuando se solicite.
+## Instalador de escritorio para Windows
 
-## Buscar y administrar medicamentos
+El instalador NSIS de Electron abre Flask en una ventana de escritorio. El backend Python se distribuye como ejecutable generado con PyInstaller y se sirve localmente con Waitress. En Windows x64, la compilación se ejecuta con:
 
-El inventario agrupa cada medicamento una sola vez y presenta sus lotes debajo. El buscador encuentra coincidencias parciales por nombre y no distingue mayúsculas ni tildes. La edición cambia los datos generales del medicamento para todos sus lotes; no altera sus códigos de lote, fechas de vencimiento ni existencias.
+```powershell
+npm install
+npm run dist:win
+```
 
-La acción de inactivar conserva el medicamento, sus lotes y el stock, pero impide venderlo. Los registros inactivos siguen visibles y pueden activarse de nuevo desde el inventario. Después de incorporar este cambio, ejecuta `python init_db.py` para agregar el indicador de estado a la base de datos existente.
+El instalador se genera en `dist/`. No incluye PostgreSQL ni la base de datos de desarrollo: cada equipo instala PostgreSQL por separado y usa su propia base. La configuración y los registros quedan bajo `%APPDATA%\Proyecto Padre`, fuera de la carpeta del programa, para conservarlos al actualizar. Las instrucciones para usuarios finales están en `INSTRUCCIONES_INSTALACION.txt`.
 
-## Módulos
-
-- **Inventario:** registro, búsqueda parcial por nombre sin distinguir mayúsculas ni tildes, edición de datos generales, inactivación/reactivación y consulta agrupada de medicamentos y sus lotes, con componentes activos, vencimientos, existencias, precios y proveedor.
-- **Ventas:** búsqueda por código de barras (incluye lectores que escriben el código y envían Enter), carrito con cantidad editable, cálculo de subtotal y total, confirmación transaccional, descuento de existencias, historial con filtros por fecha y retención de siete días, y registro de devoluciones parciales o completas. Una devolución conserva la venta, registra el movimiento y reintegra las unidades al lote vendido. La dispensación usa primero el lote válido que vence antes. Los productos vencidos y las cantidades mayores al stock disponible se rechazan.
-- **Temperatura y humedad:** pantalla independiente con el marcador “En desarrollo”. No realiza lectura de sensores.
-
-La venta registra subtotal y total con el mismo valor; esta versión no calcula impuestos ni otros cargos. Cada código de barras identifica un medicamento, que puede tener varios lotes; las existencias del inventario se muestran por lote y como total del medicamento.
-
+La configuración del actualizador apunta a GitHub Releases del repositorio `maicolrdgz123-dotcom/Proyecto1`. La publicación de una versión y la firma digital del instalador se realizan aparte.

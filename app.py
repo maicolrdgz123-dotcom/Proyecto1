@@ -12,15 +12,17 @@ def create_app():
 
     from modulo_inventario import inventario_bp
     from modulo_temperatura_humedad import temperatura_humedad_bp
-    from modulo_ventas import ventas_bp
 
     app.register_blueprint(inventario_bp)
-    app.register_blueprint(ventas_bp)
     app.register_blueprint(temperatura_humedad_bp)
 
     @app.get("/")
     def inicio():
         return redirect(url_for("inventario.lista"))
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok"}, 200
 
     return app
 

@@ -1,0 +1,84 @@
+{
+  "name": "proyecto-padre-desktop",
+  "version": "0.2.0",
+  "description": "Aplicación local de inventario para Proyecto Padre",
+  "main": "electron/main.cjs",
+  "author": "Michael Rodriguez",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "build:backend": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_backend.ps1",
+    "dist:win": "npm run build:backend && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "electron": "45.8.3",
+    "electron-builder": "26.18.0"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
+  },
+  "build": {
+    "appId": "com.maicolrdgz123.proyectopadre",
+    "productName": "Proyecto Padre",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "dist-backend/desktop_backend.exe",
+        "to": "backend/desktop_backend.exe"
+      },
+      {
+        "from": ".env.example",
+        "to": "config/.env.example"
+      },
+      {
+        "from": "scripts/remove_legacy_sales_task.ps1",
+        "to": "maintenance/remove_legacy_sales_task.ps1"
+      },
+      {
+        "from": "INSTRUCCIONES_INSTALACION.txt",
+        "to": "docs/INSTRUCCIONES_INSTALACION.txt"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Proyecto-Padre-Setup-${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Proyecto Padre",
+      "deleteAppDataOnUninstall": false,
+      "include": "build/installer.nsh"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "maicolrdgz123-dotcom",
+        "repo": "Proyecto1",
+        "releaseType": "release"
+      }
+    ]
+  }
+}

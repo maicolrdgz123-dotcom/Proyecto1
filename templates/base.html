@@ -14,7 +14,6 @@
     </a>
     <nav aria-label="Navegación principal">
       <a href="{{ url_for('inventario.lista') }}" class="{% if request.blueprint == 'inventario' %}active{% endif %}">Inventario</a>
-      <a href="{{ url_for('ventas.punto_de_venta') }}" class="{% if request.blueprint == 'ventas' %}active{% endif %}">Ventas</a>
       <a href="{{ url_for('temperatura_humedad.inicio') }}" class="{% if request.blueprint == 'temperatura_humedad' %}active{% endif %}">Temperatura y humedad</a>
     </nav>
   </header>
@@ -32,7 +31,7 @@
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="footer">Gestión local de inventario y ventas</footer>
+  <footer class="footer">Gestión local de inventario</footer>
   {% block scripts %}{% endblock %}
 </body>
 </html>

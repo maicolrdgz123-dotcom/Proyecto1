@@ -1,0 +1,64 @@
+PROYECTO PADRE — INSTALACIÓN EN WINDOWS
+=======================================
+
+Esta versión está preparada para Windows de 64 bits. Cada computador tiene su propia base PostgreSQL. Proyecto Padre administra medicamentos, lotes y existencias; las ventas se registran manualmente fuera del sistema.
+
+ARCHIVOS Y REQUISITOS
+---------------------
+1. Proyecto-Padre-Setup-0.2.0-x64.exe (instalador de la aplicación).
+2. PostgreSQL 18 para Windows x64, descargado desde el instalador oficial.
+3. Este archivo de instrucciones.
+
+No necesita descargar ni clonar el repositorio. El instalador contiene Electron, el backend Python, las plantillas, los estilos y el esquema inicial. PostgreSQL se instala por separado y no viene incluido.
+
+ANTES DE INSTALAR PROYECTO PADRE
+-------------------------------
+1. Descargue PostgreSQL para Windows x64 desde https://www.postgresql.org/download/windows/ e instale PostgreSQL 18. Conserve el puerto 5432 y anote la contraseña asignada al usuario postgres.
+2. Abra SQL Shell (psql) desde el menú Inicio. Conéctese al servidor local (localhost), puerto 5432 y usuario postgres; escriba la contraseña de PostgreSQL cuando la solicite.
+3. Cree la base de datos local con este comando y pulse Enter:
+
+   CREATE DATABASE drogueria_db;
+
+4. Escriba \q y pulse Enter para cerrar SQL Shell.
+
+INSTALAR Y CONFIGURAR LA APLICACIÓN
+----------------------------------
+5. Ejecute Proyecto-Padre-Setup-0.2.0-x64.exe. Si Windows muestra SmartScreen porque el instalador de prueba no está firmado, revise que el archivo provenga del responsable del proyecto; después seleccione “Más información” y “Ejecutar de todas formas” si desea continuar.
+6. Complete el asistente de instalación y deje marcada la creación del acceso directo.
+7. Abra Proyecto Padre. En el primer inicio se abrirá Notepad con:
+
+   %APPDATA%\Proyecto Padre\.env
+
+8. En DATABASE_URL, reemplace CAMBIA_ESTA_CLAVE por la contraseña del usuario postgres. Si la contraseña contiene caracteres reservados para URLs (por ejemplo @, :, /, # o %), codifíquelos como URL antes de escribirla.
+
+   DATABASE_URL=postgresql://postgres:CONTRASEÑA@localhost:5432/drogueria_db
+
+9. Reemplace el valor de SECRET_KEY por una clave aleatoria privada para ese computador. Puede generar una con PowerShell:
+
+   [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+
+   Copie el resultado después de SECRET_KEY=. No comparta esa clave.
+
+10. Guarde el archivo, cierre Notepad y vuelva a abrir Proyecto Padre. Al iniciar, la aplicación crea o verifica las tablas de inventario.
+
+ACTUALIZAR EXISTENCIAS
+----------------------
+Las ventas se llevan manualmente fuera de Proyecto Padre. Después de vender unidades, abra Inventario, seleccione “Actualizar stock” en el lote vendido, escriba la cantidad física restante del lote y guarde. El sistema recalcula el stock total del medicamento sumando sus lotes. Este ajuste no crea un registro de venta.
+
+ACTUALIZAR Y CONSERVAR LOS DATOS
+-------------------------------
+La base PostgreSQL está fuera de la carpeta de instalación. La configuración y los registros de la aplicación quedan en %APPDATA%\Proyecto Padre. Una actualización del programa no borra esos datos. Para actualizar manualmente, ejecute el instalador nuevo sobre la versión existente; no desinstale primero.
+
+La consulta de actualizaciones automáticas está preparada para lanzamientos publicados en el repositorio GitHub Proyecto1. Se activará cuando se publique allí una versión de lanzamiento válida. El instalador de prueba puede mostrar una advertencia de Windows porque todavía no tiene firma digital.
+
+Cada computador mantiene su propio inventario y sus propias existencias. El sistema no sincroniza las bases de datos entre equipos.
+
+DESINSTALAR
+-----------
+Use Configuración de Windows > Aplicaciones > Proyecto Padre. La desinstalación elimina el programa, pero conserva %APPDATA%\Proyecto Padre y la base PostgreSQL.
+
+AYUDA
+----
+Si la aplicación no inicia, confirme que el servicio PostgreSQL esté ejecutándose y que DATABASE_URL tenga usuario, contraseña, puerto y base correctos. El registro está en:
+
+   %APPDATA%\Proyecto Padre\logs\backend.log
